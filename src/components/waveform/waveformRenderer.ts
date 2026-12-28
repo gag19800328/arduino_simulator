@@ -1,9 +1,11 @@
 import {
+  DEFAULT_WAVEFORM_VIEWPORT,
   computeNumericRange,
   computeSampleXPositions,
   type WaveformAxisMode,
   type WaveformChannel,
   type WaveformSample,
+  type WaveformViewport,
 } from '../../utils/waveformUtils';
 
 export interface RenderWaveformOptions {
@@ -12,6 +14,7 @@ export interface RenderWaveformOptions {
   height: number;
   samples: WaveformSample[];
   axisMode: WaveformAxisMode;
+  viewport?: WaveformViewport;
   activeChannels: WaveformChannel[];
   digitalChannels: WaveformChannel[];
   numericChannels: WaveformChannel[];
@@ -32,6 +35,7 @@ export function renderWaveformCanvas({
   height: H,
   samples,
   axisMode,
+  viewport = DEFAULT_WAVEFORM_VIEWPORT,
   activeChannels,
   digitalChannels,
   numericChannels,
@@ -91,7 +95,8 @@ export function renderWaveformCanvas({
   const numericAreaH = hasNumeric ? Math.max(40, plotH - digitalAreaH - gapBetween) : 0;
 
   const count = samples.length;
-  const xPositions = computeSampleXPositions(samples, axisMode, padLeft, plotW);
+  const viewSpan = Math.max(1e-6, viewport.end - viewport.start);
+  const xPositions = computeSampleXPositions(samples, axisMode, padLeft, plotW, viewport);
 
   // 1. Digital Logic Analyzer Lanes
   if (hasDigital) {
@@ -124,6 +129,11 @@ export function renderWaveformCanvas({
 
       if (count === 0) return;
 
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+
       ctx.beginPath();
       let prevY = (samples[0].values[ch.id] ?? 0) > 0 ? yHigh : yLow;
       ctx.moveTo(xPositions[0], prevY);
@@ -145,6 +155,7 @@ export function renderWaveformCanvas({
       ctx.closePath();
       ctx.fillStyle = `${color}24`;
       ctx.fill();
+      ctx.restore();
     });
   }
 
@@ -181,6 +192,11 @@ export function renderWaveformCanvas({
     }
 
     if (count > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+
       for (const ch of numericChannels) {
         const color = getChannelColor(ch);
         ctx.beginPath();
@@ -201,17 +217,20 @@ export function renderWaveformCanvas({
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        if (count <= 60) {
+        if (count <= 60 || viewSpan <= 0.5) {
           ctx.fillStyle = color;
           for (let i = 0; i < count; i++) {
             const val = samples[i].values[ch.id];
             if (typeof val !== 'number') continue;
+            const px = xPositions[i];
+            if (px < padLeft - 4 || px > padLeft + plotW + 4) continue;
             ctx.beginPath();
-            ctx.arc(xPositions[i], yForVal(val), 2.8, 0, Math.PI * 2);
+            ctx.arc(px, yForVal(val), 2.8, 0, Math.PI * 2);
             ctx.fill();
           }
         }
       }
+      ctx.restore();
     }
   }
 
@@ -225,15 +244,23 @@ export function renderWaveformCanvas({
       const span = last.millis - first.millis;
       for (let i = 0; i <= 4; i++) {
         const tx = padLeft + (plotW * i) / 4;
-        const ms = Math.round(first.millis + (span * i) / 4);
+        const u = viewport.start + (viewSpan * i) / 4;
+        const ms = Math.round(first.millis + span * u);
+        if (ms < 0) continue;
         ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
         ctx.fillText(`${ms}ms`, tx, H - 6);
       }
     } else {
+      const clampedStart = Math.max(0, Math.min(1, viewport.start));
+      const clampedEnd = Math.max(0, Math.min(1, viewport.end));
+      const idxLeft = Math.round(clampedStart * (count - 1));
+      const idxRight = Math.round(clampedEnd * (count - 1));
+      const leftSample = samples[idxLeft];
+      const rightSample = samples[idxRight];
       ctx.textAlign = 'left';
-      ctx.fillText(`#${first.step} (${first.millis}ms)`, padLeft, H - 6);
+      ctx.fillText(`#${leftSample.step} (${leftSample.millis}ms)`, padLeft, H - 6);
       ctx.textAlign = 'right';
-      ctx.fillText(`#${last.step} (${last.millis}ms)`, padLeft + plotW, H - 6);
+      ctx.fillText(`#${rightSample.step} (${rightSample.millis}ms)`, padLeft + plotW, H - 6);
     }
   } else {
     ctx.textAlign = 'center';
@@ -243,13 +270,15 @@ export function renderWaveformCanvas({
   // 4. Hover crosshair
   if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < count) {
     const hx = xPositions[hoverIdx];
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(hx, padTop);
-    ctx.lineTo(hx, padTop + plotH);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (hx >= padLeft && hx <= padLeft + plotW) {
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, padTop);
+      ctx.lineTo(hx, padTop + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 }

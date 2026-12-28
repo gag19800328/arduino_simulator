@@ -26,6 +26,7 @@ interface CircuitToolbarProps {
   onChangeResistance: (compId: string, ohms: number) => void;
   onChangeLedColor: (compId: string, color: LedColorName) => void;
   onRotateSelected: () => void;
+  onResetWireRoute?: () => void;
   onDeleteSelected: () => void;
 }
 
@@ -44,6 +45,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onChangeResistance,
   onChangeLedColor,
   onRotateSelected,
+  onResetWireRoute,
   onDeleteSelected,
 }) => {
   return (
@@ -191,6 +193,17 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                   旋轉
                 </button>
               )}
+
+            {selectedWire && (selectedWire.waypoints?.length ?? 0) > 0 && onResetWireRoute && (
+              <button
+                type="button"
+                className="circuit-tool-btn"
+                onClick={onResetWireRoute}
+                title="清除自訂折點，恢復預設曲線"
+              >
+                拉直走線
+              </button>
+            )}
 
             <button
               type="button"

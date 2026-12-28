@@ -39,11 +39,150 @@ export interface WireEndpoint {
   pinId: string;
 }
 
+export interface WirePoint {
+  x: number;
+  y: number;
+}
+
 export interface CircuitWire {
   id: string;
   from: WireEndpoint;
   to: WireEndpoint;
   color: string;
+  waypoints?: WirePoint[];
+}
+
+export interface CircuitViewport {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+export const DEFAULT_CIRCUIT_VIEWPORT: CircuitViewport = { zoom: 1, panX: 0, panY: 0 };
+export const MIN_CIRCUIT_ZOOM = 0.4;
+export const MAX_CIRCUIT_ZOOM = 2.5;
+
+export function zoomCircuitViewport(
+  view: CircuitViewport,
+  anchorX: number,
+  anchorY: number,
+  zoomFactor: number,
+): CircuitViewport {
+  const nextZoom = Math.max(MIN_CIRCUIT_ZOOM, Math.min(MAX_CIRCUIT_ZOOM, view.zoom * zoomFactor));
+  const ratio = nextZoom / view.zoom;
+  return {
+    zoom: nextZoom,
+    panX: anchorX - (anchorX - view.panX) * ratio,
+    panY: anchorY - (anchorY - view.panY) * ratio,
+  };
+}
+
+/**
+ * Snaps a wire point's X and/or Y coordinate to align orthogonally with nearby anchor points.
+ */
+export function snapWirePoint(raw: WirePoint, anchors: WirePoint[], threshold = 8): WirePoint {
+  let x = Math.round(raw.x);
+  let y = Math.round(raw.y);
+  let bestDx = threshold + 1;
+  let bestDy = threshold + 1;
+  for (const a of anchors) {
+    const dx = Math.abs(x - a.x);
+    if (dx <= threshold && dx < bestDx) {
+      bestDx = dx;
+      x = Math.round(a.x);
+    }
+    const dy = Math.abs(y - a.y);
+    if (dy <= threshold && dy < bestDy) {
+      bestDy = dy;
+      y = Math.round(a.y);
+    }
+  }
+  return { x, y };
+}
+
+/**
+ * Returns the segment index i (0..points.length - 2) closest to clickPt
+ * so a new waypoint can be inserted cleanly into `waypoints` at index i.
+ */
+export function findWireInsertSegmentIndex(points: WirePoint[], clickPt: WirePoint): number {
+  if (points.length < 2) return 0;
+  let bestIdx = 0;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const lenSq = abx * abx + aby * aby;
+    let t = 0;
+    if (lenSq > 0) {
+      t = ((clickPt.x - a.x) * abx + (clickPt.y - a.y) * aby) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+    }
+    const px = a.x + t * abx;
+    const py = a.y + t * aby;
+    const dx = clickPt.x - px;
+    const dy = clickPt.y - py;
+    const distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Builds an SVG path string for a wire. Uses smooth Bezier curves when no waypoints
+ * are set, and a rounded-corner polyline when the user specifies custom bend points.
+ */
+export function buildWireSvgPath(p1: WirePoint, p2: WirePoint, waypoints?: WirePoint[]): string {
+  if (!waypoints || waypoints.length === 0) {
+    const x1 = p1.x;
+    const y1 = p1.y;
+    const x2 = p2.x;
+    const y2 = p2.y;
+    const dx = Math.abs(x2 - x1);
+    const dy = Math.abs(y2 - y1);
+    if (dx < 8 && dy < 8) {
+      return `M ${x1} ${y1} L ${x2} ${y2}`;
+    }
+    const bend = Math.min(56, Math.max(18, Math.hypot(dx, dy) * 0.28));
+    const c1y = y1 < y2 ? y1 - bend * 0.35 : y1 + bend * 0.35;
+    const c2y = y2 < y1 ? y2 - bend * 0.35 : y2 + bend * 0.35;
+    if (dy < 36) {
+      const midY = Math.min(y1, y2) - Math.min(34, dx * 0.16);
+      return `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+    }
+    return `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`;
+  }
+
+  const pts = [p1, ...waypoints, p2];
+  let d = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const len1 = Math.hypot(v1x, v1y);
+    const len2 = Math.hypot(v2x, v2y);
+    const r = Math.min(10, len1 * 0.35, len2 * 0.35);
+    if (r < 1 || len1 === 0 || len2 === 0) {
+      d += ` L ${curr.x} ${curr.y}`;
+    } else {
+      const pbx = curr.x + (v1x / len1) * r;
+      const pby = curr.y + (v1y / len1) * r;
+      const pax = curr.x + (v2x / len2) * r;
+      const pay = curr.y + (v2y / len2) * r;
+      d += ` L ${pbx.toFixed(1)} ${pby.toFixed(1)} Q ${curr.x} ${curr.y} ${pax.toFixed(1)} ${pay.toFixed(1)}`;
+    }
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
 }
 
 export interface CircuitState {

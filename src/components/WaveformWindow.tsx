@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Pause,
   Play,
+  RotateCcw,
   Snowflake,
   StepForward,
   Trash2,
@@ -13,12 +14,17 @@ import {
 import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerator';
 import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
 import {
+  DEFAULT_WAVEFORM_VIEWPORT,
   collectWaveformChannels,
   computeSampleXPositions,
   findNearestSampleIndex,
+  getWaveformZoom,
+  panWaveformViewport,
+  zoomWaveformViewport,
   type WaveformAxisMode,
   type WaveformChannel,
   type WaveformSample,
+  type WaveformViewport,
 } from '../utils/waveformUtils';
 import {
   renderWaveformCanvas,
@@ -70,6 +76,8 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const [frozenSamples, setFrozenSamples] = useState<WaveformSample[] | null>(null);
   const [windowPoints, setWindowPoints] = useState<number>(120);
   const [axisMode, setAxisMode] = useState<WaveformAxisMode>('time');
+  const [viewport, setViewport] = useState<WaveformViewport>(DEFAULT_WAVEFORM_VIEWPORT);
+  const [isPanning, setIsPanning] = useState(false);
   const [customColors, setCustomColors] = useState<Record<string, string>>(loadSavedColors);
   const [enabledMap, setEnabledMap] = useState<Record<string, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -77,6 +85,12 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const [canvasBox, setCanvasBox] = useState<{ w: number; h: number }>({ w: 580, h: 220 });
+
+  const panRef = useRef<{
+    startClientX: number;
+    origViewport: WaveformViewport;
+    plotW: number;
+  } | null>(null);
 
   const dragRef = useRef<{
     mode: 'move' | 'resize';
@@ -137,26 +151,38 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     }
   };
 
-  // Drag & resize pointer handling
+  // Drag, resize & waveform horizontal pan pointer handling
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       const drag = dragRef.current;
-      if (!drag) return;
-      if (drag.mode === 'move') {
-        const nextX = Math.max(8, Math.min(window.innerWidth - 160, drag.origX + (e.clientX - drag.startX)));
-        const nextY = Math.max(8, Math.min(window.innerHeight - 48, drag.origY + (e.clientY - drag.startY)));
-        setPos({ x: nextX, y: nextY });
-      } else {
-        const maxW = Math.max(MIN_WIDTH, window.innerWidth - drag.origX - 12);
-        const maxH = Math.max(MIN_HEIGHT, window.innerHeight - drag.origY - 12);
-        const nextW = Math.max(MIN_WIDTH, Math.min(maxW, drag.origW + (e.clientX - drag.startX)));
-        const nextH = Math.max(MIN_HEIGHT, Math.min(maxH, drag.origH + (e.clientY - drag.startY)));
-        setSize({ w: nextW, h: nextH });
+      if (drag) {
+        if (drag.mode === 'move') {
+          const nextX = Math.max(8, Math.min(window.innerWidth - 160, drag.origX + (e.clientX - drag.startX)));
+          const nextY = Math.max(8, Math.min(window.innerHeight - 48, drag.origY + (e.clientY - drag.startY)));
+          setPos({ x: nextX, y: nextY });
+        } else {
+          const maxW = Math.max(MIN_WIDTH, window.innerWidth - drag.origX - 12);
+          const maxH = Math.max(MIN_HEIGHT, window.innerHeight - drag.origY - 12);
+          const nextW = Math.max(MIN_WIDTH, Math.min(maxW, drag.origW + (e.clientX - drag.startX)));
+          const nextH = Math.max(MIN_HEIGHT, Math.min(maxH, drag.origH + (e.clientY - drag.startY)));
+          setSize({ w: nextW, h: nextH });
+        }
+        return;
+      }
+
+      const pr = panRef.current;
+      if (pr) {
+        const deltaPlotRatio = (e.clientX - pr.startClientX) / pr.plotW;
+        setViewport(panWaveformViewport(pr.origViewport, deltaPlotRatio));
       }
     };
 
     const handleMouseUp = () => {
       dragRef.current = null;
+      if (panRef.current) {
+        panRef.current = null;
+        setIsPanning(false);
+      }
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -166,6 +192,25 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       window.removeEventListener('mouseup', handleMouseUp);
     };
   }, []);
+
+  // Mouse wheel focal zoom (non-passive so scrolling stays inside the oscilloscope)
+  useEffect(() => {
+    if (!open || minimized) return;
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return;
+    const handleWheel = (e: WheelEvent) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const plotW = Math.max(40, rect.width - WAVEFORM_PAD_LEFT - WAVEFORM_PAD_RIGHT);
+      const anchorRatio = (e.clientX - rect.left - WAVEFORM_PAD_LEFT) / plotW;
+      const zoomFactor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      setViewport((prev) => zoomWaveformViewport(prev, anchorRatio, zoomFactor));
+    };
+    wrap.addEventListener('wheel', handleWheel, { passive: false });
+    return () => wrap.removeEventListener('wheel', handleWheel);
+  }, [open, minimized]);
 
   // Track canvas container size
   useEffect(() => {
@@ -213,6 +258,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       height: canvasBox.h,
       samples: activeSamples,
       axisMode,
+      viewport,
       activeChannels,
       digitalChannels,
       numericChannels,
@@ -229,6 +275,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     numericChannels,
     activeSamples,
     axisMode,
+    viewport,
     customColors,
     hoverIdx,
   ]);
@@ -241,7 +288,26 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       ? activeSamples[hoverIdx]
       : null;
 
+  const zoomPercent = Math.round(getWaveformZoom(viewport) * 100);
+  const isDefaultViewport =
+    Math.abs(viewport.start) < 1e-4 && Math.abs(viewport.end - 1) < 1e-4;
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const plotW = Math.max(40, rect.width - WAVEFORM_PAD_LEFT - WAVEFORM_PAD_RIGHT);
+    panRef.current = {
+      startClientX: e.clientX,
+      origViewport: viewport,
+      plotW,
+    };
+    setIsPanning(true);
+    setHoverIdx(null);
+  };
+
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (isPanning || panRef.current) return;
     if (activeSamples.length === 0) {
       setHoverIdx(null);
       return;
@@ -253,8 +319,23 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       setHoverIdx(null);
       return;
     }
-    const xPositions = computeSampleXPositions(activeSamples, axisMode, WAVEFORM_PAD_LEFT, plotW);
-    setHoverIdx(findNearestSampleIndex(xPositions, cursorX));
+    const xPositions = computeSampleXPositions(
+      activeSamples,
+      axisMode,
+      WAVEFORM_PAD_LEFT,
+      plotW,
+      viewport,
+    );
+    const idx = findNearestSampleIndex(xPositions, cursorX);
+    if (
+      idx >= 0 &&
+      xPositions[idx] >= WAVEFORM_PAD_LEFT - 2 &&
+      xPositions[idx] <= WAVEFORM_PAD_LEFT + plotW + 2
+    ) {
+      setHoverIdx(idx);
+    } else {
+      setHoverIdx(null);
+    }
   };
 
   const simRunning = simulator.snapshot.phase === 'running';
@@ -363,6 +444,17 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
 
           <button
             type="button"
+            className={`waveform-zoom-btn ${!isDefaultViewport ? 'zoomed' : ''}`}
+            onClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
+            title="滾輪縮放波形、左鍵拖曳平移，點擊重置視角"
+            aria-label="重置波形縮放與焦點"
+          >
+            <RotateCcw size={11} />
+            <span>{zoomPercent}%</span>
+          </button>
+
+          <button
+            type="button"
             className={`dock-icon-btn ${frozen ? 'active' : ''}`}
             onClick={toggleFreeze}
             title={frozen ? '取消凍結畫面' : '凍結畫面以便檢視'}
@@ -378,6 +470,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
             onClick={() => {
               simulator.clearWaveform();
               setFrozenSamples(null);
+              setViewport(DEFAULT_WAVEFORM_VIEWPORT);
             }}
             title="清除波形紀錄"
             aria-label="清除波形紀錄"
@@ -465,9 +558,11 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
           <div className="waveform-canvas-wrap" ref={canvasWrapRef}>
             <canvas
               ref={canvasRef}
-              className="waveform-canvas"
+              className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
+              onMouseDown={handleCanvasMouseDown}
               onMouseMove={handleCanvasMouseMove}
               onMouseLeave={() => setHoverIdx(null)}
+              onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
             />
             {hoveredSample && (
               <div className="waveform-tooltip">

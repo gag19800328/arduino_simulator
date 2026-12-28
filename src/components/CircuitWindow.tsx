@@ -8,20 +8,28 @@ import {
   Minimize2,
   Minus,
   Plus,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import type { CircuitSolveResult } from '../circuit/circuitSolver';
 import {
   COMPONENT_SPECS,
+  DEFAULT_CIRCUIT_VIEWPORT,
   WIRE_COLOR_PRESETS,
+  buildWireSvgPath,
+  findWireInsertSegmentIndex,
   getPinWorldPos,
+  snapWirePoint,
+  zoomCircuitViewport,
   type CircuitComponent,
   type CircuitComponentType,
   type CircuitState,
+  type CircuitViewport,
   type CircuitWire,
   type LedColorName,
   type WireEndpoint,
+  type WirePoint,
 } from '../circuit/circuitTypes';
 import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
 import { CircuitComponentSvg, type HoveredPinInfo } from './circuit/CircuitComponentSvg';
@@ -57,22 +65,6 @@ type Selection =
   | { kind: 'wire'; id: string }
   | null;
 
-function buildWirePath(x1: number, y1: number, x2: number, y2: number): string {
-  const dx = Math.abs(x2 - x1);
-  const dy = Math.abs(y2 - y1);
-  if (dx < 8 && dy < 8) {
-    return `M ${x1} ${y1} L ${x2} ${y2}`;
-  }
-  const bend = Math.min(56, Math.max(18, Math.hypot(dx, dy) * 0.28));
-  const c1y = y1 < y2 ? y1 - bend * 0.35 : y1 + bend * 0.35;
-  const c2y = y2 < y1 ? y2 - bend * 0.35 : y2 + bend * 0.35;
-  if (dy < 36) {
-    const midY = Math.min(y1, y2) - Math.min(34, dx * 0.16);
-    return `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-  }
-  return `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`;
-}
-
 export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   open,
   onClose,
@@ -91,15 +83,21 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   });
   const [maximized, setMaximized] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [view, setView] = useState<CircuitViewport>(DEFAULT_CIRCUIT_VIEWPORT);
+  const [isPanning, setIsPanning] = useState(false);
 
   const [activeWireColor, setActiveWireColor] = useState<string>(WIRE_COLOR_PRESETS[0].hex);
   const [selection, setSelection] = useState<Selection>(null);
   const [pendingWireFrom, setPendingWireFrom] = useState<WireEndpoint | null>(null);
+  const [pendingWaypoints, setPendingWaypoints] = useState<WirePoint[]>([]);
   const [cursorSvg, setCursorSvg] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveredPin, setHoveredPin] = useState<HoveredPinInfo | null>(null);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const suppressNextBgClickRef = useRef(false);
   const idCounterRef = useRef(1);
   const windowDragRef = useRef<{
     mode: 'move' | 'resize';
@@ -117,16 +115,55 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     origX: number;
     origY: number;
   } | null>(null);
+  const panDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  } | null>(null);
+  const waypointDragRef = useRef<{
+    wireId: string;
+    index: number;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const isCanvasBg = (target: EventTarget | null): boolean =>
+    target === svgRef.current ||
+    (target instanceof Element && target.getAttribute('data-circuit-bg') === 'true');
 
   const clientToSvg = (clientX: number, clientY: number): { x: number; y: number } => {
     const svg = svgRef.current;
     if (!svg) return { x: 0, y: 0 };
     const rect = svg.getBoundingClientRect();
+    const v = viewRef.current;
     return {
-      x: Math.round((clientX - rect.left) / zoom),
-      y: Math.round((clientY - rect.top) / zoom),
+      x: Math.round((clientX - rect.left - v.panX) / v.zoom),
+      y: Math.round((clientY - rect.top - v.panY) / v.zoom),
     };
   };
+
+  // Mouse wheel focal zoom around cursor
+  useEffect(() => {
+    if (!open || minimized) return;
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return;
+    const handleWheel = (e: WheelEvent) => {
+      const svg = svgRef.current;
+      if (!svg) return;
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setView((prev) => zoomCircuitViewport(prev, localX, localY, factor));
+    };
+    wrap.addEventListener('wheel', handleWheel, { passive: false });
+    return () => wrap.removeEventListener('wheel', handleWheel);
+  }, [open, minimized]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -148,18 +185,60 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         return;
       }
 
+      const pd = panDragRef.current;
+      if (pd) {
+        const dx = e.clientX - pd.startClientX;
+        const dy = e.clientY - pd.startClientY;
+        if (Math.hypot(dx, dy) > 3) pd.moved = true;
+        setView((prev) => ({
+          ...prev,
+          panX: pd.origPanX + dx,
+          panY: pd.origPanY + dy,
+        }));
+        return;
+      }
+
+      const wpDrag = waypointDragRef.current;
+      if (wpDrag) {
+        const z = viewRef.current.zoom;
+        const raw: WirePoint = {
+          x: Math.round(wpDrag.origX + (e.clientX - wpDrag.startClientX) / z),
+          y: Math.round(wpDrag.origY + (e.clientY - wpDrag.startClientY) / z),
+        };
+        onChangeCircuit((prev) => ({
+          ...prev,
+          wires: prev.wires.map((w) => {
+            if (w.id !== wpDrag.wireId || !w.waypoints || !w.waypoints[wpDrag.index]) return w;
+            const fromComp = prev.components.find((c) => c.id === w.from.componentId);
+            const toComp = prev.components.find((c) => c.id === w.to.componentId);
+            const p1 = fromComp ? getPinWorldPos(fromComp, w.from.pinId) : null;
+            const p2 = toComp ? getPinWorldPos(toComp, w.to.pinId) : null;
+            const neighbors: WirePoint[] = [];
+            if (p1 && p2) {
+              const pts = [p1, ...w.waypoints, p2];
+              neighbors.push(pts[wpDrag.index], pts[wpDrag.index + 2]);
+            }
+            const snapped = neighbors.length > 0 ? snapWirePoint(raw, neighbors, 8) : raw;
+            const nextWaypoints = w.waypoints.map((pt, i) => (i === wpDrag.index ? snapped : pt));
+            return { ...w, waypoints: nextWaypoints };
+          }),
+        }));
+        return;
+      }
+
       const cd = compDragRef.current;
       if (cd) {
-        const dx = (e.clientX - cd.startClientX) / zoom;
-        const dy = (e.clientY - cd.startClientY) / zoom;
+        const z = viewRef.current.zoom;
+        const dx = (e.clientX - cd.startClientX) / z;
+        const dy = (e.clientY - cd.startClientY) / z;
         onChangeCircuit((prev) => ({
           ...prev,
           components: prev.components.map((c) =>
             c.id === cd.compId
               ? {
                   ...c,
-                  x: Math.max(0, Math.min(CANVAS_W - 40, Math.round(cd.origX + dx))),
-                  y: Math.max(0, Math.min(CANVAS_H - 30, Math.round(cd.origY + dy))),
+                  x: Math.max(-400, Math.min(1600, Math.round(cd.origX + dx))),
+                  y: Math.max(-300, Math.min(1200, Math.round(cd.origY + dy))),
                 }
               : c,
           ),
@@ -168,8 +247,16 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     };
 
     const onUp = () => {
+      if (panDragRef.current?.moved) {
+        suppressNextBgClickRef.current = true;
+      }
+      if (panDragRef.current) {
+        panDragRef.current = null;
+        setIsPanning(false);
+      }
       windowDragRef.current = null;
       compDragRef.current = null;
+      waypointDragRef.current = null;
     };
 
     window.addEventListener('mousemove', onMove);
@@ -178,7 +265,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [zoom, onChangeCircuit]);
+  }, [onChangeCircuit]);
 
   useEffect(() => {
     if (!open) return;
@@ -188,7 +275,15 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
       if (e.key === 'Escape') {
         setPendingWireFrom(null);
+        setPendingWaypoints([]);
         setSelection(null);
+      } else if (e.key === 'Backspace' && pendingWireFrom) {
+        e.preventDefault();
+        setPendingWaypoints((prev) => {
+          if (prev.length > 0) return prev.slice(0, -1);
+          setPendingWireFrom(null);
+          return [];
+        });
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (!selection) return;
         e.preventDefault();
@@ -210,7 +305,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, selection, onChangeCircuit]);
+  }, [open, selection, pendingWireFrom, onChangeCircuit]);
 
   if (!open) return null;
 
@@ -245,10 +340,26 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     if (!preset) return;
     onChangeCircuit({
       components: preset.state.components.map((c) => ({ ...c })),
-      wires: preset.state.wires.map((w) => ({ ...w, from: { ...w.from }, to: { ...w.to } })),
+      wires: preset.state.wires.map((w) => ({
+        ...w,
+        from: { ...w.from },
+        to: { ...w.to },
+        ...(w.waypoints ? { waypoints: w.waypoints.map((pt) => ({ ...pt })) } : {}),
+      })),
     });
     setSelection(null);
     setPendingWireFrom(null);
+    setPendingWaypoints([]);
+  };
+
+  const handleResetWireRoute = () => {
+    if (selection?.kind !== 'wire') return;
+    onChangeCircuit((prev) => ({
+      ...prev,
+      wires: prev.wires.map((w) =>
+        w.id === selection.id ? { ...w, waypoints: undefined } : w,
+      ),
+    }));
   };
 
   const handleApplyWireColor = (hex: string) => {
@@ -294,12 +405,17 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   const handlePinClick = (e: React.MouseEvent, componentId: string, pinId: string) => {
     e.stopPropagation();
     if (!pendingWireFrom) {
+      const startComp = circuit.components.find((c) => c.id === componentId);
+      const pinPos = startComp ? getPinWorldPos(startComp, pinId) : null;
       setPendingWireFrom({ componentId, pinId });
+      setPendingWaypoints([]);
       setSelection(null);
+      if (pinPos) setCursorSvg(pinPos);
       return;
     }
     if (pendingWireFrom.componentId === componentId && pendingWireFrom.pinId === pinId) {
       setPendingWireFrom(null);
+      setPendingWaypoints([]);
       return;
     }
     const newWire: CircuitWire = {
@@ -307,9 +423,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       from: pendingWireFrom,
       to: { componentId, pinId },
       color: activeWireColor,
+      ...(pendingWaypoints.length > 0 ? { waypoints: pendingWaypoints } : {}),
     };
     onChangeCircuit((prev) => ({ ...prev, wires: [...prev.wires, newWire] }));
     setPendingWireFrom(null);
+    setPendingWaypoints([]);
     setSelection({ kind: 'wire', id: newWire.id });
   };
 
@@ -458,6 +576,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               }))
             }
             onRotateSelected={handleRotateSelected}
+            onResetWireRoute={handleResetWireRoute}
             onDeleteSelected={handleDeleteSelected}
           />
 
@@ -489,47 +608,103 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               ))}
               <div className="circuit-palette-tip">
                 <strong>操作提示</strong>
+                <br />• 滾輪縮放、空白處左鍵拖曳平移
                 <br />• 拖曳元件自由擺放
-                <br />• 點擊任兩支腳位接線
-                <br />• 點擊接線可改色／刪除
+                <br />• 點腳位接線，途中點空白處加折點
+                <br />• 點選接線後可拖曳中點／折點改走線
+                <br />• 雙擊折點刪除、雙擊接線新增折點
                 <br />• 點擊按鈕圓帽切換按壓
               </div>
             </aside>
 
-            <div className="circuit-canvas-wrap">
+            <div className="circuit-canvas-wrap" ref={canvasWrapRef}>
               <div className="circuit-zoom-controls">
                 <button
                   type="button"
                   className="dock-icon-btn"
-                  onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.1) * 10) / 10))}
+                  onClick={() => {
+                    const rect = svgRef.current?.getBoundingClientRect();
+                    const cx = rect ? rect.width / 2 : CANVAS_W / 2;
+                    const cy = rect ? rect.height / 2 : CANVAS_H / 2;
+                    setView((prev) => zoomCircuitViewport(prev, cx, cy, 1 / 1.15));
+                  }}
                   title="縮小畫布"
+                  aria-label="縮小畫布"
                 >
                   <Minus size={13} />
                 </button>
-                <span className="circuit-zoom-text">{Math.round(zoom * 100)}%</span>
+                <span className="circuit-zoom-text">{Math.round(view.zoom * 100)}%</span>
                 <button
                   type="button"
                   className="dock-icon-btn"
-                  onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.1) * 10) / 10))}
+                  onClick={() => {
+                    const rect = svgRef.current?.getBoundingClientRect();
+                    const cx = rect ? rect.width / 2 : CANVAS_W / 2;
+                    const cy = rect ? rect.height / 2 : CANVAS_H / 2;
+                    setView((prev) => zoomCircuitViewport(prev, cx, cy, 1.15));
+                  }}
                   title="放大畫布"
+                  aria-label="放大畫布"
                 >
                   <Plus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="dock-icon-btn"
+                  onClick={() => setView(DEFAULT_CIRCUIT_VIEWPORT)}
+                  title="重置縮放與焦點位置"
+                  aria-label="重置畫布視角"
+                >
+                  <RotateCcw size={12} />
                 </button>
               </div>
 
               <svg
                 ref={svgRef}
-                className="circuit-svg"
-                width={CANVAS_W * zoom}
-                height={CANVAS_H * zoom}
-                viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+                className={`circuit-svg ${isPanning ? 'panning' : ''} ${pendingWireFrom ? 'wiring' : ''}`}
+                width="100%"
+                height="100%"
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || !isCanvasBg(e.target)) return;
+                  e.preventDefault();
+                  panDragRef.current = {
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    origPanX: viewRef.current.panX,
+                    origPanY: viewRef.current.panY,
+                    moved: false,
+                  };
+                  setIsPanning(true);
+                }}
                 onMouseMove={(e) => {
                   if (pendingWireFrom) {
                     setCursorSvg(clientToSvg(e.clientX, e.clientY));
                   }
                 }}
-                onClick={() => {
-                  setPendingWireFrom(null);
+                onContextMenu={(e) => {
+                  if (pendingWireFrom) {
+                    e.preventDefault();
+                    setPendingWireFrom(null);
+                    setPendingWaypoints([]);
+                  }
+                }}
+                onClick={(e) => {
+                  if (!isCanvasBg(e.target)) return;
+                  if (suppressNextBgClickRef.current) {
+                    suppressNextBgClickRef.current = false;
+                    return;
+                  }
+                  if (pendingWireFrom && pendingFromPos) {
+                    const lastAnchor =
+                      pendingWaypoints.length > 0
+                        ? pendingWaypoints[pendingWaypoints.length - 1]
+                        : pendingFromPos;
+                    const pt = snapWirePoint(clientToSvg(e.clientX, e.clientY), [lastAnchor], 8);
+                    if (pt.x !== lastAnchor.x || pt.y !== lastAnchor.y) {
+                      setPendingWaypoints((prev) => [...prev, pt]);
+                    }
+                    return;
+                  }
                   setSelection(null);
                 }}
               >
@@ -543,86 +718,257 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     <circle cx="2" cy="2" r="1" fill="rgba(148,163,184,0.22)" />
                   </pattern>
                 </defs>
-                <rect width={CANVAS_W} height={CANVAS_H} fill="url(#circuit-dot-grid)" />
 
-                {circuit.components.map((comp) => (
-                  <CircuitComponentSvg
-                    key={comp.id}
-                    comp={comp}
-                    isSelected={selection?.kind === 'component' && selection.id === comp.id}
-                    solved={solved}
-                    pendingWireFrom={pendingWireFrom}
-                    hoveredPin={hoveredPin}
-                    onSelectAndStartDrag={handleSelectAndStartDrag}
-                    onPinClick={handlePinClick}
-                    onHoverPin={setHoveredPin}
-                    onToggleButton={handleToggleButton}
+                <g
+                  data-circuit-viewport="true"
+                  transform={`translate(${view.panX}, ${view.panY}) scale(${view.zoom})`}
+                >
+                  <rect
+                    data-circuit-bg="true"
+                    x={-2000}
+                    y={-2000}
+                    width={5000}
+                    height={4000}
+                    fill="url(#circuit-dot-grid)"
                   />
-                ))}
-
-                {circuit.wires.map((wire) => {
-                  const fromComp = circuit.components.find((c) => c.id === wire.from.componentId);
-                  const toComp = circuit.components.find((c) => c.id === wire.to.componentId);
-                  if (!fromComp || !toComp) return null;
-                  const p1 = getPinWorldPos(fromComp, wire.from.pinId);
-                  const p2 = getPinWorldPos(toComp, wire.to.pinId);
-                  if (!p1 || !p2) return null;
-
-                  const d = buildWirePath(p1.x, p1.y, p2.x, p2.y);
-                  const isSelected = selection?.kind === 'wire' && selection.id === wire.id;
-
-                  return (
-                    <g
-                      key={wire.id}
-                      data-wire-id={wire.id}
-                      className="circuit-wire-group"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPendingWireFrom(null);
-                        setSelection({ kind: 'wire', id: wire.id });
-                      }}
-                    >
-                      <path d={d} stroke="transparent" strokeWidth={12} fill="none" />
-                      {isSelected && (
-                        <path
-                          d={d}
-                          stroke="#38bdf8"
-                          strokeWidth={8.5}
-                          strokeLinecap="round"
-                          fill="none"
-                          opacity={0.7}
-                        />
-                      )}
-                      <path
-                        d={d}
-                        stroke="rgba(2, 6, 23, 0.85)"
-                        strokeWidth={5.2}
-                        strokeLinecap="round"
-                        fill="none"
-                      />
-                      <path
-                        d={d}
-                        stroke={wire.color}
-                        strokeWidth={3.2}
-                        strokeLinecap="round"
-                        fill="none"
-                      />
-                      <circle cx={p1.x} cy={p1.y} r={3} fill={wire.color} stroke="#0f172a" strokeWidth={0.8} />
-                      <circle cx={p2.x} cy={p2.y} r={3} fill={wire.color} stroke="#0f172a" strokeWidth={0.8} />
-                    </g>
-                  );
-                })}
-
-                {pendingFromPos && (
-                  <path
-                    d={buildWirePath(pendingFromPos.x, pendingFromPos.y, cursorSvg.x, cursorSvg.y)}
-                    stroke={activeWireColor}
-                    strokeWidth={3}
-                    strokeDasharray="6 4"
+                  <rect
+                    x={0}
+                    y={0}
+                    width={CANVAS_W}
+                    height={CANVAS_H}
                     fill="none"
+                    stroke="rgba(148,163,184,0.18)"
+                    strokeDasharray="6 6"
+                    rx={8}
                     style={{ pointerEvents: 'none' }}
                   />
-                )}
+
+                  {circuit.components.map((comp) => (
+                    <CircuitComponentSvg
+                      key={comp.id}
+                      comp={comp}
+                      isSelected={selection?.kind === 'component' && selection.id === comp.id}
+                      solved={solved}
+                      pendingWireFrom={pendingWireFrom}
+                      hoveredPin={hoveredPin}
+                      onSelectAndStartDrag={handleSelectAndStartDrag}
+                      onPinClick={handlePinClick}
+                      onHoverPin={setHoveredPin}
+                      onToggleButton={handleToggleButton}
+                    />
+                  ))}
+
+                  {circuit.wires.map((wire) => {
+                    const fromComp = circuit.components.find((c) => c.id === wire.from.componentId);
+                    const toComp = circuit.components.find((c) => c.id === wire.to.componentId);
+                    if (!fromComp || !toComp) return null;
+                    const p1 = getPinWorldPos(fromComp, wire.from.pinId);
+                    const p2 = getPinWorldPos(toComp, wire.to.pinId);
+                    if (!p1 || !p2) return null;
+
+                    const waypoints = wire.waypoints ?? [];
+                    const pts: WirePoint[] = [p1, ...waypoints, p2];
+                    const d = buildWireSvgPath(p1, p2, waypoints);
+                    const isSelected = selection?.kind === 'wire' && selection.id === wire.id;
+
+                    return (
+                      <g
+                        key={wire.id}
+                        data-wire-id={wire.id}
+                        className="circuit-wire-group"
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          if (!pendingWireFrom) {
+                            setSelection({ kind: 'wire', id: wire.id });
+                          }
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!pendingWireFrom) {
+                            setSelection({ kind: 'wire', id: wire.id });
+                          }
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (pendingWireFrom) return;
+                          const clickPt = clientToSvg(e.clientX, e.clientY);
+                          const segIdx = findWireInsertSegmentIndex(pts, clickPt);
+                          const snapped = snapWirePoint(clickPt, [pts[segIdx], pts[segIdx + 1]], 8);
+                          onChangeCircuit((prev) => ({
+                            ...prev,
+                            wires: prev.wires.map((w) => {
+                              if (w.id !== wire.id) return w;
+                              const next = (w.waypoints ?? []).slice();
+                              next.splice(segIdx, 0, snapped);
+                              return { ...w, waypoints: next };
+                            }),
+                          }));
+                          setSelection({ kind: 'wire', id: wire.id });
+                        }}
+                      >
+                        <path d={d} stroke="transparent" strokeWidth={12} fill="none" />
+                        {isSelected && (
+                          <path
+                            d={d}
+                            stroke="#38bdf8"
+                            strokeWidth={8.5}
+                            strokeLinecap="round"
+                            fill="none"
+                            opacity={0.7}
+                          />
+                        )}
+                        <path
+                          d={d}
+                          stroke="rgba(2, 6, 23, 0.85)"
+                          strokeWidth={5.2}
+                          strokeLinecap="round"
+                          fill="none"
+                        />
+                        <path
+                          d={d}
+                          stroke={wire.color}
+                          strokeWidth={3.2}
+                          strokeLinecap="round"
+                          fill="none"
+                        />
+                        <circle
+                          cx={p1.x}
+                          cy={p1.y}
+                          r={3}
+                          fill={wire.color}
+                          stroke="#0f172a"
+                          strokeWidth={0.8}
+                        />
+                        <circle
+                          cx={p2.x}
+                          cy={p2.y}
+                          r={3}
+                          fill={wire.color}
+                          stroke="#0f172a"
+                          strokeWidth={0.8}
+                        />
+
+                        {isSelected &&
+                          pts.slice(0, -1).map((a, segIdx) => {
+                            const b = pts[segIdx + 1];
+                            if (Math.hypot(b.x - a.x, b.y - a.y) < 24) return null;
+                            const midX = Math.round((a.x + b.x) / 2);
+                            const midY = Math.round((a.y + b.y) / 2);
+                            return (
+                              <circle
+                                key={`mid-${wire.id}-${segIdx}`}
+                                cx={midX}
+                                cy={midY}
+                                r={4.2}
+                                fill="#0ea5e9"
+                                stroke="#0f172a"
+                                strokeWidth={1.2}
+                                className="circuit-wire-midpoint"
+                                data-wire-insert={`${wire.id}:${segIdx}`}
+                                onMouseDown={(e) => {
+                                  e.stopPropagation();
+                                  if (e.button !== 0) return;
+                                  e.preventDefault();
+                                  onChangeCircuit((prev) => ({
+                                    ...prev,
+                                    wires: prev.wires.map((w) => {
+                                      if (w.id !== wire.id) return w;
+                                      const next = (w.waypoints ?? []).slice();
+                                      next.splice(segIdx, 0, { x: midX, y: midY });
+                                      return { ...w, waypoints: next };
+                                    }),
+                                  }));
+                                  waypointDragRef.current = {
+                                    wireId: wire.id,
+                                    index: segIdx,
+                                    startClientX: e.clientX,
+                                    startClientY: e.clientY,
+                                    origX: midX,
+                                    origY: midY,
+                                  };
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                              />
+                            );
+                          })}
+
+                        {isSelected &&
+                          waypoints.map((wp, wpIdx) => (
+                            <circle
+                              key={`wp-${wire.id}-${wpIdx}`}
+                              cx={wp.x}
+                              cy={wp.y}
+                              r={5.5}
+                              fill="#f8fafc"
+                              stroke="#38bdf8"
+                              strokeWidth={2}
+                              className="circuit-wire-waypoint"
+                              data-wire-waypoint={`${wire.id}:${wpIdx}`}
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                if (e.button !== 0) return;
+                                e.preventDefault();
+                                waypointDragRef.current = {
+                                  wireId: wire.id,
+                                  index: wpIdx,
+                                  startClientX: e.clientX,
+                                  startClientY: e.clientY,
+                                  origX: wp.x,
+                                  origY: wp.y,
+                                };
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                onChangeCircuit((prev) => ({
+                                  ...prev,
+                                  wires: prev.wires.map((w) => {
+                                    if (w.id !== wire.id || !w.waypoints) return w;
+                                    const next = w.waypoints.filter((_, i) => i !== wpIdx);
+                                    return {
+                                      ...w,
+                                      waypoints: next.length > 0 ? next : undefined,
+                                    };
+                                  }),
+                                }));
+                              }}
+                            />
+                          ))}
+                      </g>
+                    );
+                  })}
+
+                  {pendingFromPos &&
+                    (() => {
+                      const lastAnchor =
+                        pendingWaypoints.length > 0
+                          ? pendingWaypoints[pendingWaypoints.length - 1]
+                          : pendingFromPos;
+                      const snappedCursor = snapWirePoint(cursorSvg, [lastAnchor], 8);
+                      return (
+                        <g style={{ pointerEvents: 'none' }}>
+                          <path
+                            d={buildWireSvgPath(pendingFromPos, snappedCursor, pendingWaypoints)}
+                            stroke={activeWireColor}
+                            strokeWidth={3}
+                            strokeDasharray="6 4"
+                            fill="none"
+                          />
+                          {pendingWaypoints.map((pt, idx) => (
+                            <circle
+                              key={`pending-wp-${idx}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={4}
+                              fill="#facc15"
+                              stroke="#0f172a"
+                              strokeWidth={1.2}
+                            />
+                          ))}
+                        </g>
+                      );
+                    })()}
+                </g>
               </svg>
             </div>
           </div>
@@ -630,11 +976,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
           <div className="circuit-statusbar">
             <span>
               {pendingWireFrom
-                ? '接線中：請點擊另一支腳位完成連線（按 Esc 取消）'
+                ? '接線中：點空白處新增折點、點目標腳位完成（Backspace 退回折點，右鍵／Esc 取消）'
                 : hoveredPin
                   ? `${hoveredPin.label}${hoveredVoltage !== undefined ? ` · ${hoveredVoltage} V` : ''}`
                   : selectedWire
-                    ? `已選取接線（顏色 ${selectedWire.color}）— 點擊上方線色即可更換，按 Delete 刪除`
+                    ? `已選取接線（顏色 ${selectedWire.color}）— 拖曳藍點新增折點、雙擊白點刪除折點、按 Delete 刪線`
                     : selectedComp
                       ? `已選取元件：${COMPONENT_SPECS[selectedComp.type]?.name ?? selectedComp.type}${
                           selectedComp.type === 'led' && solved.leds[selectedComp.id]?.overcurrent

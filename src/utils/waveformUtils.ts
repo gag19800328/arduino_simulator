@@ -4,6 +4,55 @@ import type { SimSnapshot } from '../simulator/arduinoSimulator';
 export type WaveformChannelKind = 'digital' | 'analog' | 'variable';
 export type WaveformAxisMode = 'step' | 'time';
 
+export interface WaveformViewport {
+  start: number;
+  end: number;
+}
+
+export const DEFAULT_WAVEFORM_VIEWPORT: WaveformViewport = { start: 0, end: 1 };
+export const MIN_WAVEFORM_ZOOM = 0.5;
+export const MAX_WAVEFORM_ZOOM = 20;
+
+export function getWaveformZoom(viewport: WaveformViewport): number {
+  return 1 / Math.max(1e-6, viewport.end - viewport.start);
+}
+
+export function zoomWaveformViewport(
+  viewport: WaveformViewport,
+  anchorRatio: number,
+  zoomFactor: number,
+): WaveformViewport {
+  const clampedAnchor = Math.max(0, Math.min(1, anchorRatio));
+  const curSpan = Math.max(1e-6, viewport.end - viewport.start);
+  const nextZoom = Math.max(
+    MIN_WAVEFORM_ZOOM,
+    Math.min(MAX_WAVEFORM_ZOOM, (1 / curSpan) * zoomFactor),
+  );
+  const nextSpan = 1 / nextZoom;
+  const anchorData = viewport.start + clampedAnchor * curSpan;
+  let nextStart = anchorData - clampedAnchor * nextSpan;
+  if (nextSpan <= 1) {
+    nextStart = Math.max(0, Math.min(1 - nextSpan, nextStart));
+  } else {
+    nextStart = Math.max(0.2 - nextSpan, Math.min(0.8, nextStart));
+  }
+  return { start: nextStart, end: nextStart + nextSpan };
+}
+
+export function panWaveformViewport(
+  viewport: WaveformViewport,
+  deltaPlotRatio: number,
+): WaveformViewport {
+  const span = Math.max(1e-6, viewport.end - viewport.start);
+  let nextStart = viewport.start - deltaPlotRatio * span;
+  if (span < 1 - 1e-6) {
+    nextStart = Math.max(0, Math.min(1 - span, nextStart));
+  } else {
+    nextStart = Math.max(0.2 - span, Math.min(0.8, nextStart));
+  }
+  return { start: nextStart, end: nextStart + span };
+}
+
 export interface WaveformChannel {
   id: string; // e.g. 'pin:LED_BUILTIN', 'pin:9', 'var:var_brightness'
   label: string;
@@ -154,28 +203,33 @@ export function computeNumericRange(
 
 /**
  * Computes canvas X coordinates for each waveform sample under either
- * equal-spaced Step mode or proportional virtualMillis Time mode (Improvement #5).
+ * equal-spaced Step mode or proportional virtualMillis Time mode (Improvement #5),
+ * mapped through the active horizontal viewport [start, end].
  */
 export function computeSampleXPositions(
   samples: WaveformSample[],
   axisMode: WaveformAxisMode,
   padLeft: number,
   plotW: number,
+  viewport: WaveformViewport = DEFAULT_WAVEFORM_VIEWPORT,
 ): number[] {
   const count = samples.length;
   if (count === 0) return [];
-  if (count === 1) return [padLeft + plotW];
+  const viewSpan = Math.max(1e-6, viewport.end - viewport.start);
+  const mapU = (u: number): number => padLeft + ((u - viewport.start) / viewSpan) * plotW;
+
+  if (count === 1) return [mapU(1)];
 
   if (axisMode === 'time') {
     const tMin = samples[0].millis;
     const tMax = samples[count - 1].millis;
     const span = tMax - tMin;
     if (span > 0) {
-      return samples.map((s) => padLeft + ((s.millis - tMin) / span) * plotW);
+      return samples.map((s) => mapU((s.millis - tMin) / span));
     }
   }
 
-  return samples.map((_, idx) => padLeft + (idx / (count - 1)) * plotW);
+  return samples.map((_, idx) => mapU(idx / (count - 1)));
 }
 
 /**

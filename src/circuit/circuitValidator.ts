@@ -6,6 +6,7 @@ import {
   type CircuitState,
   type CircuitWire,
   type LedColorName,
+  type WirePoint,
 } from './circuitTypes';
 
 export type CircuitValidationResult =
@@ -131,12 +132,34 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       return { ok: false, error: `接線「${id}」缺少顏色` };
     }
 
+    let sanitizedWaypoints: WirePoint[] | undefined;
+    if (item.waypoints !== undefined) {
+      if (!Array.isArray(item.waypoints)) {
+        return { ok: false, error: `接線「${id}」折點資料必須為陣列` };
+      }
+      sanitizedWaypoints = [];
+      for (let wIdx = 0; wIdx < item.waypoints.length; wIdx++) {
+        const pt = item.waypoints[wIdx];
+        if (
+          !isPlainObject(pt) ||
+          typeof pt.x !== 'number' ||
+          !Number.isFinite(pt.x) ||
+          typeof pt.y !== 'number' ||
+          !Number.isFinite(pt.y)
+        ) {
+          return { ok: false, error: `接線「${id}」第 ${wIdx + 1} 個折點座標無效` };
+        }
+        sanitizedWaypoints.push({ x: pt.x, y: pt.y });
+      }
+    }
+
     wireIds.add(id);
     wires.push({
       id,
       from: { componentId: fromCompId, pinId: fromPinId },
       to: { componentId: toCompId, pinId: toPinId },
       color: item.color,
+      ...(sanitizedWaypoints && sanitizedWaypoints.length > 0 ? { waypoints: sanitizedWaypoints } : {}),
     });
   }
 

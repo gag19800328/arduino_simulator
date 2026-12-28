@@ -3,7 +3,12 @@ import * as Blockly from 'blockly';
 import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import { buildCircuitTopology, solveCircuit } from '../circuit/circuitSolver';
-import type { CircuitState } from '../circuit/circuitTypes';
+import {
+  buildWireSvgPath,
+  findWireInsertSegmentIndex,
+  snapWirePoint,
+  type CircuitState,
+} from '../circuit/circuitTypes';
 import { validateCircuitState } from '../circuit/circuitValidator';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 import { generateArduinoCode } from '../generator/arduinoGenerator';
@@ -254,5 +259,64 @@ describe('circuitSolver & simulator integration', () => {
     const t1 = buildCircuitTopology(state);
     const t2 = buildCircuitTopology(state);
     expect(t1).toBe(t2);
+  });
+
+  it('builds custom wire paths, snaps orthogonal points, inserts segments, and validates waypoints', () => {
+    const defaultPath = buildWireSvgPath({ x: 0, y: 0 }, { x: 100, y: 80 });
+    expect(defaultPath.startsWith('M 0 0 C ')).toBe(true);
+
+    const routedPath = buildWireSvgPath({ x: 0, y: 0 }, { x: 100, y: 100 }, [{ x: 100, y: 0 }]);
+    expect(routedPath).toContain('Q 100 0');
+    expect(routedPath.endsWith('L 100 100')).toBe(true);
+
+    expect(snapWirePoint({ x: 104, y: 55 }, [{ x: 100, y: 50 }], 8)).toEqual({ x: 100, y: 50 });
+    expect(snapWirePoint({ x: 120, y: 80 }, [{ x: 100, y: 50 }], 8)).toEqual({ x: 120, y: 80 });
+
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+    ];
+    expect(findWireInsertSegmentIndex(pts, { x: 40, y: 6 })).toBe(0);
+    expect(findWireInsertSegmentIndex(pts, { x: 96, y: 60 })).toBe(1);
+
+    const validState: CircuitState = {
+      components: [
+        { id: 'uno', type: 'arduino_uno', x: 0, y: 0 },
+        { id: 'led', type: 'led', x: 350, y: 50, ledColor: 'red' },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { componentId: 'uno', pinId: 'D13' },
+          to: { componentId: 'led', pinId: 'anode' },
+          color: '#ef4444',
+          waypoints: [
+            { x: 100, y: -20 },
+            { x: 377, y: -20 },
+          ],
+        },
+      ],
+    };
+    const okRes = validateCircuitState(validState);
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.state.wires[0].waypoints).toEqual([
+        { x: 100, y: -20 },
+        { x: 377, y: -20 },
+      ]);
+    }
+
+    const badWaypoints = {
+      ...validState,
+      wires: [{ ...validState.wires[0], waypoints: [{ x: 'bad', y: 10 }] }],
+    };
+    expect(validateCircuitState(badWaypoints).ok).toBe(false);
+
+    const badWaypointsType = {
+      ...validState,
+      wires: [{ ...validState.wires[0], waypoints: 'not-array' }],
+    };
+    expect(validateCircuitState(badWaypointsType).ok).toBe(false);
   });
 });

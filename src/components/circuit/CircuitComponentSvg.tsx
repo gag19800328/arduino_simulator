@@ -441,6 +441,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
       className="circuit-component-group"
       data-comp-id={comp.id}
       onMouseDown={(e) => onSelectAndStartDrag(e, comp)}
+      onClick={(e) => e.stopPropagation()}
     >
       {body}
       {pinNodes}
