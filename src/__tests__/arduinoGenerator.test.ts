@@ -569,4 +569,87 @@ describe('generateArduinoCode', () => {
     expect(result.code).toContain('if ((x <= 0)) {\n    return;\n  }');
     expect(result.code).not.toContain('return 0');
   });
+
+  it('declares global variable when a procedure parameter variable is also used in loop()', () => {
+    const state = {
+      variables: [
+        { name: 'y', id: 'v_y' },
+        { name: 'x', id: 'v_x' },
+        { name: 'temp', id: 'v_temp' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'SUM2' },
+            extraState: {
+              params: [
+                { name: 'y', id: 'v_y' },
+                { name: 'x', id: 'v_x' },
+              ],
+            },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'local_var_declare',
+                  fields: { TYPE: 'float', VAR: { id: 'v_temp' } },
+                  inputs: {
+                    VALUE: {
+                      block: {
+                        type: 'op_arithmetic',
+                        fields: { OP: '+' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'v_x' } } } },
+                          B: { block: { type: 'variables_get', fields: { VAR: { id: 'v_y' } } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              RETURN: { block: { type: 'variables_get', fields: { VAR: { id: 'v_temp' } } } },
+            },
+          },
+          {
+            type: 'arduino_loop',
+            next: {
+              block: {
+                type: 'variables_set',
+                fields: { VAR: { id: 'v_y' } },
+                inputs: { VALUE: { block: { type: 'op_number', fields: { NUM: 0 } } } },
+                next: {
+                  block: {
+                    type: 'serial_print',
+                    inputs: {
+                      TEXT: {
+                        block: {
+                          type: 'procedures_callreturn',
+                          extraState: { name: 'SUM2', params: ['y', 'x'] },
+                          inputs: {
+                            ARG0: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                            ARG1: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    const globalsSection = result.code.split('// 自訂函式')[0];
+    // y IS used in loop() -> MUST be declared globally so `y = 0;` compiles cleanly!
+    expect(globalsSection).toContain('int y = 0;');
+    // x and temp are ONLY used inside SUM2 -> must NOT pollute globals!
+    expect(globalsSection).not.toContain('x =');
+    expect(globalsSection).not.toContain('temp =');
+    expect(result.code).toContain('float SUM2(float y, float x) {');
+    expect(result.code).toContain('y = 0;');
+  });
 });

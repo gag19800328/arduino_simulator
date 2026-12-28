@@ -784,10 +784,15 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     diagnostics: [],
   };
 
-  // Pre-seed procedure parameters as float and pre-infer return types for procedures_defreturn
-  for (const paramId of procParamIds) {
-    ctx.varTypeById.set(paramId, 'float');
+  // Collect blocks inside procedures so global type inference only inspects top-level usage
+  const procBlockSet = new Set<Blockly.Block>();
+  for (const proc of procBlocks) {
+    for (const d of proc.getDescendants(false)) {
+      procBlockSet.add(d);
+    }
   }
+
+  // Pre-infer return types for procedures_defreturn using their local params and local_var_declare types
   for (const proc of procBlocks) {
     if (proc.type === 'procedures_defreturn' && proc.isEnabled()) {
       const rawName = String(proc.getFieldValue('NAME') ?? 'myBlock');
@@ -809,9 +814,10 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   }
   ctx.localVarTypes = new Map<string, VarCType>();
 
-  // Pre-scan variable types from assignments (two passes for var-to-var propagation)
+  // Pre-scan global variable types from assignments outside procedures (two passes for propagation)
   for (let pass = 0; pass < 2; pass++) {
     for (const block of allBlocks) {
+      if (procBlockSet.has(block)) continue;
       if (block.type === 'variables_set') {
         const varId = String(block.getFieldValue('VAR') ?? '');
         const inferred = inferExprType(block.getInputTargetBlock('VALUE'), ctx);
@@ -968,14 +974,8 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     });
   }
 
-  // 3. Collect global variables (excluding procedure-only params and local-only variables)
+  // 3. Collect global variables (exclude variables that are ONLY used as procedure params or locals)
   const usedOutsideProcVarIds = new Set<string>();
-  const procBlockSet = new Set<Blockly.Block>();
-  for (const proc of procBlocks) {
-    for (const d of proc.getDescendants(false)) {
-      procBlockSet.add(d);
-    }
-  }
   const topLevelLocalDeclaredIds = new Set<string>();
   for (const block of allBlocks) {
     if (procBlockSet.has(block)) continue;
@@ -1000,10 +1000,11 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       block.type === 'math_change'
     ) {
       const varId = String(block.getFieldValue('VAR') ?? '');
+      const isParamOnly = procParamIds.has(varId) && !usedOutsideProcVarIds.has(varId);
       const isLocalOnly =
         (procLocalVarIds.has(varId) && !usedOutsideProcVarIds.has(varId)) ||
         topLevelLocalDeclaredIds.has(varId);
-      if (varId && !procParamIds.has(varId) && !isLocalOnly) {
+      if (varId && !isParamOnly && !isLocalOnly) {
         usedGlobalVarIds.add(varId);
       }
     }
@@ -1013,7 +1014,8 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   const declaredVariables: DeclaredVariableInfo[] = [];
   for (const v of allVars) {
     const id = v.getId();
-    if (procParamIds.has(id)) continue;
+    // 若函式參數或區域變數在函式外部（setup/loop）也被使用，必須宣告對應全域變數以免編譯失敗
+    if (procParamIds.has(id) && !usedOutsideProcVarIds.has(id)) continue;
     if (procLocalVarIds.has(id) && !usedOutsideProcVarIds.has(id)) continue;
     if (topLevelLocalDeclaredIds.has(id)) continue;
     // Emit declared variables if used (or all non-local variables so beginners see them immediately)
