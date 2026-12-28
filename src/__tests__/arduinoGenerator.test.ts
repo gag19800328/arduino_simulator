@@ -179,5 +179,20 @@ describe('generateArduinoCode', () => {
     expect(toolboxJson).not.toContain('arduino_raw_c');
     expect(toolboxJson).toContain('arduino_comment');
     expect(toolboxJson).toContain('arduino_multiline_comment');
+
+    // Verify category order and nested Arduino 基礎積木 subcategories
+    const topCategories = (ARDUINO_TOOLBOX as { contents: Array<{ name: string; contents?: Array<{ name?: string }> }> }).contents;
+    expect(topCategories.map((c) => c.name)).toEqual([
+      '事件',
+      '控制',
+      '運算',
+      '變數',
+      '函式',
+      'Arduino 基礎積木',
+      '元件',
+      '註解',
+    ]);
+    const arduinoBase = topCategories.find((c) => c.name === 'Arduino 基礎積木');
+    expect(arduinoBase?.contents?.map((c) => c.name)).toEqual(['腳位', '序列埠']);
   });
 });

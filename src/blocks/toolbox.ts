@@ -20,6 +20,7 @@ function textShadow(text: string) {
 
 /**
  * Scratch 3 style categorized Blockly toolbox (JSON format).
+ * Order: 事件、控制、運算、變數、函式、Arduino 基礎積木（腳位、序列埠）、元件、註解
  */
 export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
   kind: 'categoryToolbox',
@@ -61,91 +62,6 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
         { kind: 'block', type: 'control_repeat_until' },
         { kind: 'block', type: 'control_while' },
         { kind: 'block', type: 'control_break' },
-      ],
-    },
-    {
-      kind: 'category',
-      name: '腳位',
-      categorystyle: 'pins_category',
-      contents: [
-        { kind: 'block', type: 'arduino_builtin_led' },
-        { kind: 'block', type: 'arduino_digital_write' },
-        { kind: 'block', type: 'arduino_digital_read' },
-        { kind: 'block', type: 'arduino_digital_is_high' },
-        {
-          kind: 'block',
-          type: 'arduino_analog_write',
-          inputs: { VALUE: numShadow(128) },
-        },
-        { kind: 'block', type: 'arduino_analog_read' },
-        { kind: 'block', type: 'arduino_pin_mode' },
-        { kind: 'block', type: 'arduino_millis' },
-      ],
-    },
-    {
-      kind: 'category',
-      name: '元件',
-      categorystyle: 'sensors_category',
-      contents: [
-        {
-          kind: 'block',
-          type: 'arduino_tone',
-          inputs: {
-            FREQ: numShadow(440),
-            DURATION: numShadow(300),
-          },
-        },
-        { kind: 'block', type: 'arduino_no_tone' },
-        {
-          kind: 'block',
-          type: 'arduino_servo_write',
-          inputs: { ANGLE: numShadow(90) },
-        },
-        {
-          kind: 'block',
-          type: 'arduino_ultrasonic_read',
-          fields: { TRIG: '9', ECHO: '10' },
-        },
-        {
-          kind: 'block',
-          type: 'arduino_map',
-          inputs: {
-            VALUE: numShadow(512),
-            FROM_LOW: numShadow(0),
-            FROM_HIGH: numShadow(1023),
-            TO_LOW: numShadow(0),
-            TO_HIGH: numShadow(255),
-          },
-        },
-        {
-          kind: 'block',
-          type: 'arduino_constrain',
-          inputs: {
-            VALUE: numShadow(100),
-            MIN: numShadow(0),
-            MAX: numShadow(255),
-          },
-        },
-      ],
-    },
-    {
-      kind: 'category',
-      name: '序列埠',
-      categorystyle: 'serial_category',
-      contents: [
-        { kind: 'block', type: 'serial_begin' },
-        {
-          kind: 'block',
-          type: 'serial_println',
-          inputs: { TEXT: textShadow('Hello Arduino!') },
-        },
-        {
-          kind: 'block',
-          type: 'serial_print',
-          inputs: { TEXT: textShadow('數值: ') },
-        },
-        { kind: 'block', type: 'serial_available' },
-        { kind: 'block', type: 'serial_read_string' },
       ],
     },
     {
@@ -230,7 +146,100 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
     },
     {
       kind: 'category',
-      name: '備註',
+      name: 'Arduino 基礎積木',
+      categorystyle: 'arduino_base_category',
+      expanded: true,
+      contents: [
+        {
+          kind: 'category',
+          name: '腳位',
+          categorystyle: 'pins_category',
+          contents: [
+            { kind: 'block', type: 'arduino_builtin_led' },
+            { kind: 'block', type: 'arduino_digital_write' },
+            { kind: 'block', type: 'arduino_digital_read' },
+            { kind: 'block', type: 'arduino_digital_is_high' },
+            {
+              kind: 'block',
+              type: 'arduino_analog_write',
+              inputs: { VALUE: numShadow(128) },
+            },
+            { kind: 'block', type: 'arduino_analog_read' },
+            { kind: 'block', type: 'arduino_pin_mode' },
+            { kind: 'block', type: 'arduino_millis' },
+          ],
+        },
+        {
+          kind: 'category',
+          name: '序列埠',
+          categorystyle: 'serial_category',
+          contents: [
+            { kind: 'block', type: 'serial_begin' },
+            {
+              kind: 'block',
+              type: 'serial_println',
+              inputs: { TEXT: textShadow('Hello Arduino!') },
+            },
+            {
+              kind: 'block',
+              type: 'serial_print',
+              inputs: { TEXT: textShadow('數值: ') },
+            },
+            { kind: 'block', type: 'serial_available' },
+            { kind: 'block', type: 'serial_read_string' },
+          ],
+        },
+      ],
+    },
+    {
+      kind: 'category',
+      name: '元件',
+      categorystyle: 'sensors_category',
+      contents: [
+        {
+          kind: 'block',
+          type: 'arduino_tone',
+          inputs: {
+            FREQ: numShadow(440),
+            DURATION: numShadow(300),
+          },
+        },
+        { kind: 'block', type: 'arduino_no_tone' },
+        {
+          kind: 'block',
+          type: 'arduino_servo_write',
+          inputs: { ANGLE: numShadow(90) },
+        },
+        {
+          kind: 'block',
+          type: 'arduino_ultrasonic_read',
+          fields: { TRIG: '9', ECHO: '10' },
+        },
+        {
+          kind: 'block',
+          type: 'arduino_map',
+          inputs: {
+            VALUE: numShadow(512),
+            FROM_LOW: numShadow(0),
+            FROM_HIGH: numShadow(1023),
+            TO_LOW: numShadow(0),
+            TO_HIGH: numShadow(255),
+          },
+        },
+        {
+          kind: 'block',
+          type: 'arduino_constrain',
+          inputs: {
+            VALUE: numShadow(100),
+            MIN: numShadow(0),
+            MAX: numShadow(255),
+          },
+        },
+      ],
+    },
+    {
+      kind: 'category',
+      name: '註解',
       categorystyle: 'comments_category',
       contents: [
         { kind: 'block', type: 'arduino_comment' },

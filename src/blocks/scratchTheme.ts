@@ -6,6 +6,7 @@ import * as Blockly from 'blockly';
 export const SCRATCH_COLORS = {
   events: { primary: '#FFBF00', secondary: '#E6AC00', tertiary: '#CC9900' },
   control: { primary: '#FFAB19', secondary: '#EC9C13', tertiary: '#CF8B17' },
+  arduinoBase: { primary: '#00979D', secondary: '#008184', tertiary: '#006A6D' },
   pins: { primary: '#4C97FF', secondary: '#4280D7', tertiary: '#3373CC' },
   sensors: { primary: '#5CB1D6', secondary: '#47A8D1', tertiary: '#2E8EB8' },
   serial: { primary: '#9966FF', secondary: '#855CD6', tertiary: '#774DCB' },
@@ -70,6 +71,7 @@ export const scratchZelosTheme = Blockly.Theme.defineTheme('scratchZelosArduino'
   categoryStyles: {
     events_category: { colour: SCRATCH_COLORS.events.primary },
     control_category: { colour: SCRATCH_COLORS.control.primary },
+    arduino_base_category: { colour: SCRATCH_COLORS.arduinoBase.primary },
     pins_category: { colour: SCRATCH_COLORS.pins.primary },
     sensors_category: { colour: SCRATCH_COLORS.sensors.primary },
     serial_category: { colour: SCRATCH_COLORS.serial.primary },
