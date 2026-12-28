@@ -485,6 +485,221 @@ body,
   color: #c4b5fd;
 }
 
+/* Arduino Build Bar (驗證 / 上傳) */
+.build-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 14px;
+  background: #12304a;
+  border-bottom: 1px solid var(--border-dark);
+  flex-shrink: 0;
+}
+
+.build-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s, transform 0.1s;
+}
+
+.build-btn.verify {
+  background: #00979d;
+  border-color: #00b3ba;
+}
+
+.build-btn.upload {
+  background: #e47128;
+  border-color: #f08a45;
+}
+
+.build-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.build-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.build-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.build-select {
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  padding: 4px 6px;
+  max-width: 190px;
+  outline: none;
+}
+
+.build-select.port {
+  max-width: 150px;
+}
+
+.build-select:disabled {
+  opacity: 0.55;
+}
+
+.code-btn.icon-only {
+  padding: 5px 7px;
+}
+
+.code-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cli-chip {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  white-space: nowrap;
+}
+
+.cli-chip.ok {
+  color: #5eead4;
+  border-color: rgba(94, 234, 212, 0.4);
+  background: rgba(20, 184, 166, 0.12);
+}
+
+.cli-chip.off {
+  color: #fca5a5;
+  border-color: rgba(252, 165, 165, 0.4);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Compile error line highlight */
+.code-line-error {
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.code-line-error .code-line-num {
+  color: #f87171;
+  font-weight: 700;
+}
+
+/* Build output console */
+.build-console {
+  border-top: 2px solid #334155;
+  background: #0b1220;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 38%;
+}
+
+.build-console.success {
+  border-top-color: #10b981;
+}
+
+.build-console.error {
+  border-top-color: #ef4444;
+}
+
+.build-console.running {
+  border-top-color: #f59e0b;
+}
+
+.build-console-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 5px 14px;
+  background: #111c30;
+}
+
+.build-console-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.build-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.build-console.success .build-dot {
+  background: #10b981;
+}
+
+.build-console.error .build-dot {
+  background: #ef4444;
+}
+
+.build-console.running .build-dot {
+  background: #f59e0b;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.build-console-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.tool-icon-btn.dark {
+  width: 26px;
+  height: 26px;
+  color: #94a3b8;
+}
+
+.tool-icon-btn.dark:hover {
+  background: #334155;
+  color: #f8fafc;
+}
+
+.build-console-body {
+  margin: 0;
+  padding: 8px 14px 12px;
+  overflow: auto;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 60px;
+}
+
 /* Diagnostics Bar */
 .diagnostics-panel {
   border-top: 1px solid var(--border-dark);

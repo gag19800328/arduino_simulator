@@ -7,3 +7,7 @@ dist-ssr
 !.vscode/extensions.json
 .idea
 *.log
+
+# Arduino CLI 執行檔與核心資料（由 scripts/setup-arduino-cli.ps1 自動下載）
+tools/arduino-cli/*
+!tools/arduino-cli/README.md

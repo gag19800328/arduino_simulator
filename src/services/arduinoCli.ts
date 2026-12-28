@@ -1,0 +1,91 @@
+/**
+ * 前端呼叫本機 Arduino CLI 服務（/api/arduino/*）的用戶端。
+ * 線上靜態部署（無後端）時，status() 會回傳 available=false，按鈕會提示改用單機版。
+ */
+
+export interface ArduinoBoardOption {
+  label: string;
+  fqbn: string;
+}
+
+export const ARDUINO_BOARDS: ArduinoBoardOption[] = [
+  { label: 'Arduino Uno', fqbn: 'arduino:avr:uno' },
+  { label: 'Arduino Nano', fqbn: 'arduino:avr:nano:cpu=atmega328' },
+  { label: 'Arduino Nano（舊版 Bootloader）', fqbn: 'arduino:avr:nano:cpu=atmega328old' },
+  { label: 'Arduino Mega 2560', fqbn: 'arduino:avr:mega:cpu=atmega2560' },
+  { label: 'Arduino Leonardo', fqbn: 'arduino:avr:leonardo' },
+];
+
+export interface ArduinoCliStatus {
+  available: boolean;
+  version?: string;
+  cores: { id: string; version: string }[];
+  message?: string;
+}
+
+export interface ArduinoPort {
+  address: string;
+  label: string;
+  protocolLabel: string;
+  boardName?: string;
+  fqbn?: string;
+}
+
+export interface ArduinoCompileError {
+  line: number;
+  column: number;
+  message: string;
+}
+
+export interface ArduinoJobResult {
+  success: boolean;
+  output: string;
+  errors: ArduinoCompileError[];
+  sizeSummary?: string;
+  durationMs: number;
+}
+
+const API_BASE = './api/arduino';
+
+async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(input, init);
+  const type = res.headers.get('content-type') || '';
+  if (!type.includes('application/json')) {
+    throw new Error('此環境沒有提供 Arduino 編譯服務');
+  }
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+export async function getArduinoStatus(): Promise<ArduinoCliStatus> {
+  try {
+    return await fetchJson<ArduinoCliStatus>(`${API_BASE}/status`);
+  } catch (err) {
+    return {
+      available: false,
+      cores: [],
+      message:
+        err instanceof Error && err.message.includes('沒有提供')
+          ? '目前為純網頁模式，驗證與上傳需使用「啟動單機版.bat」開啟。'
+          : `無法連線到 Arduino CLI 服務：${err instanceof Error ? err.message : err}`,
+    };
+  }
+}
+
+export async function listArduinoPorts(): Promise<{ ports: ArduinoPort[]; message?: string }> {
+  return fetchJson(`${API_BASE}/ports`);
+}
+
+export async function runArduinoJob(
+  action: 'compile' | 'upload',
+  payload: { code: string; fqbn: string; port?: string },
+): Promise<ArduinoJobResult> {
+  return fetchJson<ArduinoJobResult>(`${API_BASE}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

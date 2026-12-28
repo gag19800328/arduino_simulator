@@ -1,0 +1,323 @@
+/**
+ * Arduino CLI 本機服務（無外部相依套件）。
+ * 提供 /api/arduino/* HTTP API 給前端呼叫：狀態、連接埠、驗證（編譯）與上傳。
+ * 同時被「單機版伺服器」與「Vite 開發伺服器」共用。
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const FQBN_RE = /^[\w.-]+:[\w.-]+:[\w.-]+(:[\w=,.-]+)?$/;
+const PORT_RE = /^[\w./\\:-]{1,128}$/;
+const MAX_BODY_BYTES = 1024 * 1024;
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+function isAscii(p) {
+  return /^[\x00-\x7F]*$/.test(p);
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('請求內容過大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('無效的 JSON 內容'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
+ * @param {{ projectRoot: string }} options
+ */
+export function createArduinoService({ projectRoot }) {
+  const toolDir = path.join(projectRoot, 'tools', 'arduino-cli');
+  const exeName = process.platform === 'win32' ? 'arduino-cli.exe' : 'arduino-cli';
+  const bundledCli = path.join(toolDir, exeName);
+
+  // 與 scripts/setup-arduino-cli.ps1 相同的資料目錄規則
+  const dataRoot = isAscii(projectRoot)
+    ? path.join(toolDir, 'data')
+    : process.platform === 'win32'
+      ? path.join(process.env.LOCALAPPDATA || os.homedir(), 'ArduinoScratch', 'arduino-data')
+      : path.join(os.homedir(), '.arduino-scratch', 'arduino-data');
+
+  const workRoot = path.join(os.tmpdir(), 'arduino-scratch');
+  const sketchDir = path.join(workRoot, 'sketch');
+  const sketchFile = path.join(sketchDir, 'sketch.ino');
+
+  let busy = false;
+
+  function resolveCli() {
+    if (process.env.ARDUINO_CLI_PATH && fs.existsSync(process.env.ARDUINO_CLI_PATH)) {
+      return process.env.ARDUINO_CLI_PATH;
+    }
+    if (fs.existsSync(bundledCli)) return bundledCli;
+    return 'arduino-cli';
+  }
+
+  function cliEnv() {
+    return {
+      ...process.env,
+      ARDUINO_DIRECTORIES_DATA: path.join(dataRoot, 'data'),
+      ARDUINO_DIRECTORIES_DOWNLOADS: path.join(dataRoot, 'staging'),
+      ARDUINO_DIRECTORIES_USER: path.join(dataRoot, 'user'),
+    };
+  }
+
+  function run(args, timeoutMs = 180000) {
+    return new Promise((resolve) => {
+      const started = Date.now();
+      let stdout = '';
+      let stderr = '';
+      let child;
+      try {
+        child = spawn(resolveCli(), args, { env: cliEnv(), windowsHide: true });
+      } catch (err) {
+        resolve({ code: -1, stdout: '', stderr: String(err?.message || err), durationMs: 0 });
+        return;
+      }
+      const timer = setTimeout(() => {
+        stderr += `\n[逾時] 指令執行超過 ${Math.round(timeoutMs / 1000)} 秒，已中止。`;
+        child.kill();
+      }, timeoutMs);
+      child.stdout.on('data', (d) => (stdout += d.toString('utf8')));
+      child.stderr.on('data', (d) => (stderr += d.toString('utf8')));
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        resolve({
+          code: -1,
+          stdout,
+          stderr: `${stderr}\n無法執行 Arduino CLI：${err.message}`,
+          durationMs: Date.now() - started,
+        });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code: code ?? -1, stdout, stderr, durationMs: Date.now() - started });
+      });
+    });
+  }
+
+  function cleanOutput(text) {
+    const escaped = sketchDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return text
+      .replace(ANSI_RE, '')
+      .replace(new RegExp(escaped + '[\\\\/]', 'gi'), '')
+      .replace(/\r\n/g, '\n')
+      .trim();
+  }
+
+  function parseErrors(output) {
+    const errors = [];
+    const re = /sketch\.ino:(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)/g;
+    let m;
+    while ((m = re.exec(output))) {
+      errors.push({ line: Number(m[1]), column: Number(m[2]), message: m[3].trim() });
+    }
+    return errors;
+  }
+
+  function parseSizeSummary(output) {
+    const lines = output
+      .split('\n')
+      .filter((l) => /Sketch uses|Sketch 使用|Global variables use|全域變數使用|草稿碼使用/.test(l));
+    return lines.length > 0 ? lines.join('\n') : undefined;
+  }
+
+  function writeSketch(code) {
+    fs.mkdirSync(sketchDir, { recursive: true });
+    fs.writeFileSync(sketchFile, code, 'utf8');
+  }
+
+  function buildDirFor(fqbn) {
+    return path.join(workRoot, 'build', fqbn.replace(/[^\w.-]+/g, '_'));
+  }
+
+  async function status() {
+    const ver = await run(['version', '--format', 'json'], 15000);
+    if (ver.code !== 0) {
+      return {
+        available: false,
+        cliPath: resolveCli(),
+        cores: [],
+        message: '找不到 Arduino CLI，請執行 scripts\\setup-arduino-cli.ps1 安裝。',
+      };
+    }
+    let version;
+    try {
+      version = JSON.parse(ver.stdout).VersionString;
+    } catch {
+      version = ver.stdout.trim();
+    }
+    const coreRes = await run(['core', 'list', '--format', 'json'], 20000);
+    let cores = [];
+    try {
+      const parsed = JSON.parse(coreRes.stdout);
+      const platforms = Array.isArray(parsed) ? parsed : parsed.platforms || [];
+      cores = platforms.map((p) => ({
+        id: p.id,
+        version: p.installed_version || p.installed || '',
+      }));
+    } catch {
+      cores = [];
+    }
+    return {
+      available: true,
+      version,
+      cliPath: resolveCli(),
+      dataDir: dataRoot,
+      cores,
+      message:
+        cores.length === 0
+          ? '尚未安裝任何開發板核心，請執行 scripts\\setup-arduino-cli.ps1。'
+          : undefined,
+    };
+  }
+
+  async function listPorts() {
+    const res = await run(['board', 'list', '--format', 'json'], 20000);
+    if (res.code !== 0) {
+      return { ports: [], message: cleanOutput(res.stderr || res.stdout) };
+    }
+    let entries = [];
+    try {
+      const parsed = JSON.parse(res.stdout);
+      entries = Array.isArray(parsed) ? parsed : parsed.detected_ports || [];
+    } catch {
+      entries = [];
+    }
+    const ports = entries
+      .map((e) => {
+        const port = e.port || e;
+        const board = (e.matching_boards || e.boards || [])[0];
+        return {
+          address: port.address,
+          label: port.label || port.address,
+          protocol: port.protocol,
+          protocolLabel: port.protocol_label || '',
+          boardName: board?.name,
+          fqbn: board?.fqbn,
+        };
+      })
+      .filter((p) => p.address && (p.protocol === 'serial' || !p.protocol));
+    return { ports };
+  }
+
+  async function compile({ code, fqbn, port, upload }) {
+    if (typeof code !== 'string' || !code.trim()) {
+      return { success: false, output: '沒有可編譯的程式碼。', errors: [], durationMs: 0 };
+    }
+    if (typeof fqbn !== 'string' || !FQBN_RE.test(fqbn)) {
+      return { success: false, output: `無效的開發板 FQBN：${fqbn}`, errors: [], durationMs: 0 };
+    }
+    if (upload && (typeof port !== 'string' || !PORT_RE.test(port))) {
+      return { success: false, output: '請先選擇要上傳的連接埠（COM Port）。', errors: [], durationMs: 0 };
+    }
+
+    writeSketch(code);
+    const args = [
+      'compile',
+      '--fqbn',
+      fqbn,
+      '--build-path',
+      buildDirFor(fqbn),
+      '--warnings',
+      'default',
+    ];
+    if (upload) args.push('--upload', '--port', port);
+    args.push(sketchDir);
+
+    const res = await run(args, upload ? 300000 : 180000);
+    const output = cleanOutput([res.stdout, res.stderr].filter(Boolean).join('\n'));
+    return {
+      success: res.code === 0,
+      output: output || (res.code === 0 ? '完成。' : '執行失敗（沒有輸出訊息）。'),
+      errors: parseErrors(output),
+      sizeSummary: parseSizeSummary(output),
+      durationMs: res.durationMs,
+    };
+  }
+
+  async function withLock(fn) {
+    if (busy) {
+      return { success: false, output: '另一個驗證／上傳工作正在進行中，請稍候。', errors: [], durationMs: 0 };
+    }
+    busy = true;
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+    }
+  }
+
+  /**
+   * 處理 /api/arduino/* 請求。回傳 true 代表已處理。
+   */
+  async function handle(req, res) {
+    const url = (req.url || '').split('?')[0];
+    if (!url.startsWith('/api/arduino/')) return false;
+
+    // 防止其他網站透過瀏覽器跨站呼叫本機 API
+    const origin = req.headers.origin;
+    if (origin && req.headers.host && new URL(origin).host !== req.headers.host) {
+      sendJson(res, 403, { error: '不允許跨來源存取' });
+      return true;
+    }
+
+    try {
+      if (req.method === 'GET' && url === '/api/arduino/status') {
+        sendJson(res, 200, await status());
+        return true;
+      }
+      if (req.method === 'GET' && url === '/api/arduino/ports') {
+        sendJson(res, 200, await listPorts());
+        return true;
+      }
+      if (req.method === 'POST' && (url === '/api/arduino/compile' || url === '/api/arduino/upload')) {
+        if (!String(req.headers['content-type'] || '').includes('application/json')) {
+          sendJson(res, 415, { error: '需要 application/json' });
+          return true;
+        }
+        const body = await readJsonBody(req);
+        const upload = url === '/api/arduino/upload';
+        const result = await withLock(() =>
+          compile({ code: body.code, fqbn: body.fqbn, port: body.port, upload }),
+        );
+        sendJson(res, 200, result);
+        return true;
+      }
+      sendJson(res, 404, { error: '找不到此 API' });
+    } catch (err) {
+      sendJson(res, 500, { error: String(err?.message || err) });
+    }
+    return true;
+  }
+
+  return { handle, status, listPorts, compile };
+}

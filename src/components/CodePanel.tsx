@@ -12,6 +12,9 @@ import {
   Plus,
 } from 'lucide-react';
 import type { TranspileResult } from '../generator/arduinoGenerator';
+import { useArduinoBuild } from '../hooks/useArduinoBuild';
+import { ArduinoBuildBar } from './ArduinoBuildBar';
+import { BuildConsole } from './BuildConsole';
 
 hljs.registerLanguage('cpp', cpp);
 
@@ -30,6 +33,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState(13);
+  const build = useArduinoBuild(transpileResult.code);
 
   const highlightedLines = useMemo(() => {
     const rawLines = transpileResult.code.replace(/\n$/, '').split('\n');
@@ -112,6 +116,8 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         </div>
       </div>
 
+      <ArduinoBuildBar build={build} />
+
       <div className="stats-strip">
         <span className="stat-chip">積木：{stats.blockCount}</span>
         <span className="stat-chip">變數：{stats.variableCount}</span>
@@ -140,15 +146,22 @@ export const CodePanel: React.FC<CodePanelProps> = ({
       <div className="code-scroll" style={{ fontSize: `${fontSize}px` }}>
         <table className="code-table">
           <tbody>
-            {highlightedLines.map((html, idx) => (
-              <tr key={idx}>
+            {highlightedLines.map((html, idx) => {
+              const errorMessage = build.errorLines.get(idx + 1);
+              return (
+              <tr
+                key={idx}
+                className={errorMessage ? 'code-line-error' : undefined}
+                title={errorMessage ? `編譯錯誤：${errorMessage}` : undefined}
+              >
                 <td className="code-line-num">{idx + 1}</td>
                 <td
                   className="code-line-content"
                   dangerouslySetInnerHTML={{ __html: html }}
                 />
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -173,6 +186,8 @@ export const CodePanel: React.FC<CodePanelProps> = ({
           ))}
         </div>
       )}
+
+      <BuildConsole run={build.run} onClear={build.clearRun} />
     </section>
   );
 };
