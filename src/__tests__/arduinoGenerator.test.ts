@@ -155,10 +155,12 @@ describe('generateArduinoCode', () => {
             type: 'arduino_setup',
             next: {
               block: {
+                id: 'blk@special*id/1',
                 type: 'arduino_comment',
                 fields: { TEXT: '初始化 LED 腳位' },
                 next: {
                   block: {
+                    id: 'blk@multi@id',
                     type: 'arduino_multiline_comment',
                     fields: { TEXT: '第一行說明\n第二行說明\n避免提早關閉 */ 測試' },
                   },

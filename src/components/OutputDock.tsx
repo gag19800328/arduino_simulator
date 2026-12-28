@@ -6,11 +6,14 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Eye,
+  Lightbulb,
   Loader2,
   Plug,
   Send,
   Trash2,
   Unplug,
+  X,
 } from 'lucide-react';
 import {
   SERIAL_BAUD_RATES,
@@ -19,14 +22,17 @@ import {
 } from '../services/arduinoCli';
 import type { BuildRun } from '../hooks/useArduinoBuild';
 import type { useSerialMonitor } from '../hooks/useSerialMonitor';
+import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
+import type { PinUsage } from '../generator/arduinoGenerator';
 import { formatSerialTimestamp } from '../utils/serialFormat';
 
 type SerialMonitorState = ReturnType<typeof useSerialMonitor>;
-type DockTab = 'output' | 'serial';
+type SimulatorState = ReturnType<typeof useArduinoSimulator>;
+type DockTab = 'output' | 'serial' | 'watch';
 
 const STORAGE_DOCK_HEIGHT = 'arduino_scratch_dock_height_v1';
 const MIN_DOCK_HEIGHT = 130;
-const DEFAULT_DOCK_HEIGHT = 230;
+const DEFAULT_DOCK_HEIGHT = 240;
 
 function readInitialHeight(): number {
   try {
@@ -55,6 +61,9 @@ interface OutputDockProps {
   run: BuildRun | null;
   onClearBuild: () => void;
   serial: SerialMonitorState;
+  simulator: SimulatorState;
+  usedPins: PinUsage[];
+  usesUltrasonic: boolean;
   selectedPort: string;
   selectedBoardLabel: string;
   cliAvailable: boolean;
@@ -64,11 +73,14 @@ export const OutputDock: React.FC<OutputDockProps> = ({
   run,
   onClearBuild,
   serial,
+  simulator,
+  usedPins,
+  usesUltrasonic,
   selectedPort,
   selectedBoardLabel,
   cliAvailable,
 }) => {
-  const [activeTab, setActiveTab] = useState<DockTab>('output');
+  const [activeTab, setActiveTab] = useState<DockTab>('watch');
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const [height, setHeight] = useState<number>(readInitialHeight);
   const [isResizing, setIsResizing] = useState<boolean>(false);
@@ -79,6 +91,8 @@ export const OutputDock: React.FC<OutputDockProps> = ({
   const dockRef = useRef<HTMLDivElement | null>(null);
   const outputBodyRef = useRef<HTMLPreElement | null>(null);
   const serialLogRef = useRef<HTMLDivElement | null>(null);
+  const simSerialRef = useRef<HTMLDivElement | null>(null);
+  const prevSimPhaseRef = useRef(simulator.snapshot.phase);
   const dragStartRef = useRef<{ y: number; startHeight: number } | null>(null);
 
   // 啟動驗證或上傳時自動展開並切至「輸出」分頁
@@ -93,6 +107,17 @@ export const OutputDock: React.FC<OutputDockProps> = ({
     return () => window.clearInterval(timer);
   }, [run?.running, run?.startedAt]);
 
+  // 啟動模擬器（idle -> running / paused）時自動展開並切至「變數觀察」分頁
+  useEffect(() => {
+    const prev = prevSimPhaseRef.current;
+    const curr = simulator.snapshot.phase;
+    if (prev === 'idle' && (curr === 'running' || curr === 'paused')) {
+      setActiveTab('watch');
+      setCollapsed(false);
+    }
+    prevSimPhaseRef.current = curr;
+  }, [simulator.snapshot.phase]);
+
   // 編譯輸出捲動至底部
   useEffect(() => {
     if (outputBodyRef.current) {
@@ -106,6 +131,13 @@ export const OutputDock: React.FC<OutputDockProps> = ({
       serialLogRef.current.scrollTop = serialLogRef.current.scrollHeight;
     }
   }, [serial.lines, serial.autoScroll, serial.showTimestamp, activeTab, collapsed]);
+
+  // 模擬序列埠自動捲動
+  useEffect(() => {
+    if (activeTab === 'watch' && !collapsed && simSerialRef.current) {
+      simSerialRef.current.scrollTop = simSerialRef.current.scrollHeight;
+    }
+  }, [simulator.snapshot.serialLines, activeTab, collapsed]);
 
   // 上下拖曳調整高度
   useEffect(() => {
@@ -197,12 +229,24 @@ export const OutputDock: React.FC<OutputDockProps> = ({
     ? serial.status.port
     : selectedPort || '未選擇連接埠';
 
+  const simSnap = simulator.snapshot;
+  const simActive = simSnap.phase === 'running' || simSnap.phase === 'paused';
+  const digitalInputPins = usedPins
+    .filter((p) => p.mode === 'INPUT' || p.mode === 'INPUT_PULLUP')
+    .map((p) => p.pin);
+  const analogInputPins = usedPins
+    .filter((p) => p.mode === 'ANALOG_IN')
+    .map((p) => p.pin);
+  const watchedVars = simulator.availableVariables.filter((v) =>
+    simulator.watchedVarIds.includes(v.id),
+  );
+
   return (
     <div
       ref={dockRef}
       className={`output-dock ${collapsed ? 'collapsed' : ''} ${isResizing ? 'resizing' : ''}`}
       style={collapsed ? undefined : { height: `${height}px` }}
-      aria-label="輸出與序列埠監控區"
+      aria-label="輸出、序列埠監控與變數觀察區"
     >
       <div
         className={`dock-resizer ${isResizing ? 'dragging' : ''}`}
@@ -249,6 +293,22 @@ export const OutputDock: React.FC<OutputDockProps> = ({
             {serial.status.connected && (
               <span className="dock-tab-badge connected">
                 {serial.status.port}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'watch'}
+            className={`dock-tab ${activeTab === 'watch' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('watch')}
+          >
+            <Eye size={13} />
+            變數觀察
+            {simulator.watchedVarIds.length > 0 && (
+              <span className={`dock-tab-badge ${simActive ? 'running' : ''}`}>
+                {simulator.watchedVarIds.length}
               </span>
             )}
           </button>
@@ -326,6 +386,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
         </div>
       </div>
 
+      {/* Tab 1: Arduino CLI 輸出 */}
       {!collapsed && activeTab === 'output' && (
         <div className="dock-panel output-tab-panel" role="tabpanel" aria-live="polite">
           <div className={`output-status-line ${buildTone}`}>
@@ -344,6 +405,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
         </div>
       )}
 
+      {/* Tab 2: 實體序列埠監控窗 */}
       {!collapsed && activeTab === 'serial' && (
         <div className="dock-panel serial-tab-panel" role="tabpanel">
           <div className="serial-controls-row">
@@ -463,6 +525,206 @@ export const OutputDock: React.FC<OutputDockProps> = ({
                   <span className="serial-text">{line.text}</span>
                 </div>
               ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: 模擬器變數觀察與虛擬狀態 */}
+      {!collapsed && activeTab === 'watch' && (
+        <div className="dock-panel watch-tab-panel" role="tabpanel">
+          {/* 目前模擬狀態列 */}
+          <div className="watch-status-bar">
+            <span className={`dock-status-dot ${simActive ? 'running' : simSnap.phase === 'finished' ? 'success' : 'idle'}`} />
+            <span className="watch-status-msg">{simSnap.statusMessage}</span>
+            <span className="watch-status-meta">
+              步驟 {simSnap.stepCount}
+              {simSnap.loopIteration > 0 ? ` · loop #${simSnap.loopIteration}` : ''}
+              {' · '}
+              {simSnap.virtualMillis} ms
+            </span>
+          </div>
+
+          {/* 使用者自行勾選要觀察的變數 */}
+          <div className="watch-picker-bar">
+            <span className="watch-picker-label">選擇觀察變數：</span>
+            {simulator.availableVariables.length === 0 ? (
+              <span className="watch-empty-inline">
+                目前專案尚無變數（可從左側「變數」建立）
+              </span>
+            ) : (
+              <>
+                <div className="watch-picker-chips">
+                  {simulator.availableVariables.map((v) => {
+                    const checked = simulator.watchedVarIds.includes(v.id);
+                    return (
+                      <label
+                        key={v.id}
+                        className={`watch-chip ${checked ? 'checked' : ''}`}
+                        title={`點擊${checked ? '取消' : '加入'}觀察變數 ${v.name} (${v.cType})`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => simulator.toggleWatchVar(v.id)}
+                        />
+                        <span>{v.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="watch-picker-actions">
+                  <button
+                    type="button"
+                    className="watch-mini-btn"
+                    onClick={simulator.watchAllVars}
+                  >
+                    全選
+                  </button>
+                  <button
+                    type="button"
+                    className="watch-mini-btn"
+                    onClick={simulator.clearWatchedVars}
+                    disabled={simulator.watchedVarIds.length === 0}
+                  >
+                    清除
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* 觀察變數即時數值表 + 虛擬硬體/輸出 */}
+          <div className="watch-body-scroll">
+            {watchedVars.length > 0 ? (
+              <table className="watch-table" aria-label="觀察中的變數清單">
+                <thead>
+                  <tr>
+                    <th>變數名稱</th>
+                    <th>型別</th>
+                    <th>目前數值</th>
+                    <th style={{ width: 32 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {watchedVars.map((v) => {
+                    const live = simSnap.variables[v.id];
+                    const currentVal = live ? live.value : v.cType === 'String' ? '""' : 0;
+                    const justChanged =
+                      live !== undefined &&
+                      live.changedAtStep > 0 &&
+                      live.changedAtStep === simSnap.stepCount;
+                    return (
+                      <tr key={v.id} className={justChanged ? 'watch-row-changed' : undefined}>
+                        <td>
+                          <span className="watch-var-name">{v.name}</span>
+                          {v.cName !== v.name && (
+                            <span className="watch-var-cname"> ({v.cName})</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="watch-var-type">{v.cType}</span>
+                        </td>
+                        <td className="watch-var-val-cell">
+                          {justChanged && live.prevValue !== null && live.prevValue !== live.value && (
+                            <span className="watch-prev-val">
+                              {String(live.prevValue)} →{' '}
+                            </span>
+                          )}
+                          <span className="watch-cur-val">
+                            {v.cType === 'String' ? `"${String(currentVal)}"` : String(currentVal)}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="dock-icon-btn"
+                            onClick={() => simulator.toggleWatchVar(v.id)}
+                            title={`取消觀察 ${v.name}`}
+                            aria-label={`取消觀察 ${v.name}`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              simulator.availableVariables.length > 0 && (
+                <div className="watch-empty-box">
+                  請從上方勾選欲觀察的變數，執行或單步執行時將即時顯示數值變化。
+                </div>
+              )
+            )}
+
+            {/* 虛擬硬體腳位 & 感測器輸入控制 */}
+            {(Object.keys(simSnap.pins).length > 0 ||
+              digitalInputPins.length > 0 ||
+              analogInputPins.length > 0 ||
+              usesUltrasonic) && (
+              <div className="sim-hardware-strip">
+                {Object.values(simSnap.pins).map((p) => {
+                  const isLed = p.pin === 'LED_BUILTIN' || p.pin === '13';
+                  const isOn = p.value > 0;
+                  return (
+                    <span
+                      key={p.pin}
+                      className={`sim-hw-chip ${isOn ? 'on' : 'off'}`}
+                    >
+                      {isLed && <Lightbulb size={12} />}
+                      {p.pin}: {p.mode === 'PWM' ? `PWM ${p.value}` : p.mode === 'SERVO' ? `${p.value}°` : isOn ? 'HIGH' : 'LOW'}
+                    </span>
+                  );
+                })}
+                {simSnap.buzzer?.active && (
+                  <span className="sim-hw-chip on">
+                    蜂鳴器 Pin {simSnap.buzzer.pin}: {simSnap.buzzer.freq} Hz
+                  </span>
+                )}
+                {digitalInputPins.map((pin) => {
+                  const val = simulator.sensors.digital[pin] ?? 1;
+                  return (
+                    <button
+                      key={`in-${pin}`}
+                      type="button"
+                      className={`sim-sensor-btn ${val === 0 ? 'pressed' : ''}`}
+                      onClick={() => simulator.setDigitalInput(pin, val === 1 ? 0 : 1)}
+                      title={`點擊切換虛擬數位腳位 ${pin} 的輸入電位`}
+                    >
+                      模擬腳位 {pin}: {val === 1 ? 'HIGH' : 'LOW'}
+                    </button>
+                  );
+                })}
+                {usesUltrasonic && (
+                  <label className="sim-sensor-slider">
+                    <span>超音波距離: {simulator.sensors.ultrasonicCm} cm</span>
+                    <input
+                      type="range"
+                      min={2}
+                      max={100}
+                      value={simulator.sensors.ultrasonicCm}
+                      onChange={(e) => simulator.setUltrasonicInput(Number(e.target.value))}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* 模擬序列埠輸出 */}
+            {simSnap.serialLines.length > 0 && (
+              <div className="sim-serial-box" ref={simSerialRef}>
+                <div className="sim-serial-label">模擬序列埠輸出</div>
+                {simSnap.serialLines.map((line) => (
+                  <div key={line.id} className="serial-log-line">
+                    <span className="serial-ts">
+                      {formatSerialTimestamp(line.ts)} -&gt;{' '}
+                    </span>
+                    <span className="serial-text">{line.text}</span>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

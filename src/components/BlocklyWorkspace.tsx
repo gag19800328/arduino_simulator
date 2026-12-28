@@ -2,8 +2,12 @@ import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import * as Blockly from 'blockly';
 import {
   Maximize2,
+  Pause,
+  Play,
   Redo2,
   Sparkles,
+  Square,
+  StepForward,
   Undo2,
   ZoomIn,
   ZoomOut,
@@ -12,24 +16,31 @@ import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
 import { scratchZelosTheme } from '../blocks/scratchTheme';
 import { ARDUINO_TOOLBOX } from '../blocks/toolbox';
 import { generateArduinoCode, type TranspileResult } from '../generator/arduinoGenerator';
+import { extractSimProgram, type SimProgram } from '../simulator/arduinoSimulator';
+import type { SimSpeed, useArduinoSimulator } from '../hooks/useArduinoSimulator';
+
+type SimulatorState = ReturnType<typeof useArduinoSimulator>;
 
 export interface BlocklyWorkspaceHandle {
   loadState: (state: Record<string, unknown>) => void;
   saveState: () => Record<string, unknown>;
   clearAndReset: () => void;
+  extractProgram: (transpile: TranspileResult) => SimProgram | null;
 }
 
 interface BlocklyWorkspaceProps {
   initialState: Record<string, unknown>;
   onTranspile: (result: TranspileResult, serializedState: Record<string, unknown>) => void;
+  simulator: SimulatorState;
 }
 
 export const BlocklyWorkspace = React.forwardRef<
   BlocklyWorkspaceHandle,
   BlocklyWorkspaceProps
->(({ initialState, onTranspile }, ref) => {
+>(({ initialState, onTranspile, simulator }, ref) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
+  const prevHighlightedIdRef = useRef<string | null>(null);
   const onTranspileRef = useRef(onTranspile);
   onTranspileRef.current = onTranspile;
 
@@ -78,6 +89,11 @@ export const BlocklyWorkspace = React.forwardRef<
       }
       emitTranspile(ws);
     },
+    extractProgram(transpile: TranspileResult) {
+      const ws = workspaceRef.current;
+      if (!ws) return null;
+      return extractSimProgram(ws, transpile);
+    },
   }));
 
   useEffect(() => {
@@ -116,7 +132,6 @@ export const BlocklyWorkspace = React.forwardRef<
 
     workspaceRef.current = workspace;
 
-    // Load initial state without triggering undo stack noise
     Blockly.Events.disable();
     try {
       Blockly.serialization.workspaces.load(initialState, workspace);
@@ -144,9 +159,29 @@ export const BlocklyWorkspace = React.forwardRef<
       workspace.dispose();
       workspaceRef.current = null;
     };
-    // Initial mount only; subsequent loads go through imperative ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Synchronize Scratch block highlight with active simulator blockId
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+
+    const prevId = prevHighlightedIdRef.current;
+    if (prevId) {
+      const prevBlock = ws.getBlockById(prevId);
+      prevBlock?.getSvgRoot()?.classList.remove('sim-active-block');
+    }
+
+    const nextId = simulator.snapshot.activeBlockId;
+    ws.highlightBlock(nextId);
+    if (nextId) {
+      const nextBlock = ws.getBlockById(nextId);
+      nextBlock?.getSvgRoot()?.classList.add('sim-active-block');
+    }
+
+    prevHighlightedIdRef.current = nextId;
+  }, [simulator.snapshot.activeBlockId, simulator.snapshot.stepCount]);
 
   const handleUndo = () => workspaceRef.current?.undo(false);
   const handleRedo = () => workspaceRef.current?.undo(true);
@@ -160,8 +195,82 @@ export const BlocklyWorkspace = React.forwardRef<
   };
   const handleCleanUp = () => workspaceRef.current?.cleanUp();
 
+  const { phase, stepCount } = simulator.snapshot;
+  const isRunning = phase === 'running';
+  const isActive = phase === 'running' || phase === 'paused';
+
   return (
     <div className="blockly-host">
+      <div className="workspace-top-bar">
+        {/* Scratch-side Simulator Controls */}
+        <div
+          className="workspace-sim-tools"
+          role="toolbar"
+          aria-label="Scratch 模擬執行控制"
+        >
+        {isRunning ? (
+          <button
+            type="button"
+            className="sim-pill-btn pause"
+            onClick={simulator.pause}
+            title="暫停模擬執行"
+          >
+            <Pause size={14} />
+            暫停
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="sim-pill-btn run"
+            onClick={simulator.run}
+            title="在模擬器中連續執行 Scratch 積木（不影響實體 Arduino）"
+          >
+            <Play size={14} />
+            {phase === 'paused' ? '繼續' : '執行'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="sim-pill-btn step"
+          onClick={simulator.step}
+          title="在 Scratch 端單步執行下一塊積木，並同步高亮 C 程式碼"
+        >
+          <StepForward size={14} />
+          單步執行
+        </button>
+
+        <button
+          type="button"
+          className="sim-pill-btn stop"
+          onClick={simulator.stop}
+          disabled={phase === 'idle'}
+          title="停止模擬並重置變數"
+        >
+          <Square size={12} />
+          停止
+        </button>
+
+        <select
+          className="sim-speed-select"
+          value={simulator.speed}
+          onChange={(e) => simulator.setSpeed(e.target.value as SimSpeed)}
+          aria-label="模擬執行速度"
+          title="模擬執行速度"
+        >
+          <option value="slow">慢速</option>
+          <option value="normal">正常</option>
+          <option value="fast">快速</option>
+        </select>
+
+        {isActive && (
+          <span className={`sim-state-badge ${phase}`}>
+            {isRunning ? '模擬執行中' : '單步暫停'} · 第 {stepCount} 步
+          </span>
+        )}
+      </div>
+
+      {/* Canvas Zoom / Undo Tools */}
       <div className="workspace-floating-tools" role="toolbar" aria-label="畫布控制">
         <button
           type="button"
@@ -211,6 +320,7 @@ export const BlocklyWorkspace = React.forwardRef<
         >
           <Sparkles size={15} />
         </button>
+        </div>
       </div>
       <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
     </div>

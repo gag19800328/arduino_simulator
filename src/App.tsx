@@ -5,6 +5,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { Sb3ImportModal } from './components/Sb3ImportModal';
 import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
+import { useArduinoSimulator } from './hooks/useArduinoSimulator';
 import {
   convertSb3TargetToWorkspace,
   listSb3Targets,
@@ -58,6 +59,8 @@ function triggerDownload(filename: string, content: string, mimeType: string): v
 
 const EMPTY_RESULT: TranspileResult = {
   code: '// 正在初始化轉譯器...\n',
+  blockLineMap: {},
+  variables: [],
   diagnostics: [],
   stats: {
     blockCount: 0,
@@ -77,6 +80,19 @@ export const App: React.FC = () => {
   const [initialState] = useState<Record<string, unknown>>(loadInitialWorkspaceState);
   const [projectName, setProjectName] = useState<string>(loadInitialProjectName);
   const [transpileResult, setTranspileResult] = useState<TranspileResult>(EMPTY_RESULT);
+  const transpileRef = useRef<TranspileResult>(EMPTY_RESULT);
+  transpileRef.current = transpileResult;
+
+  const extractSimProgram = useCallback(
+    () => workspaceRef.current?.extractProgram(transpileRef.current) ?? null,
+    [],
+  );
+
+  const simulator = useArduinoSimulator(extractSimProgram, transpileResult.variables);
+  const stopSimRef = useRef(simulator.stop);
+  stopSimRef.current = simulator.stop;
+  const simPhaseRef = useRef(simulator.snapshot.phase);
+  simPhaseRef.current = simulator.snapshot.phase;
   const [extraNotes, setExtraNotes] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
@@ -129,6 +145,9 @@ export const App: React.FC = () => {
 
   const handleTranspile = useCallback(
     (result: TranspileResult, serializedState: Record<string, unknown>) => {
+      if (simPhaseRef.current !== 'idle') {
+        stopSimRef.current();
+      }
       setTranspileResult(result);
       try {
         localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(serializedState));
@@ -267,6 +286,7 @@ export const App: React.FC = () => {
             ref={workspaceRef}
             initialState={initialState}
             onTranspile={handleTranspile}
+            simulator={simulator}
           />
         </section>
 
@@ -283,6 +303,7 @@ export const App: React.FC = () => {
           transpileResult={transpileResult}
           extraNotes={extraNotes}
           onDownloadIno={handleDownloadIno}
+          simulator={simulator}
         />
       </main>
 

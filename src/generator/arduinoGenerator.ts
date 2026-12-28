@@ -20,8 +20,19 @@ export interface PinUsage {
   explicit: boolean;
 }
 
+export type VarCType = 'int' | 'float' | 'String';
+
+export interface DeclaredVariableInfo {
+  id: string;
+  name: string;
+  cName: string;
+  cType: VarCType;
+}
+
 export interface TranspileResult {
   code: string;
+  blockLineMap: Record<string, number[]>;
+  variables: DeclaredVariableInfo[];
   diagnostics: TranspileDiagnostic[];
   stats: {
     blockCount: number;
@@ -33,8 +44,6 @@ export interface TranspileResult {
     usesUltrasonic: boolean;
   };
 }
-
-type VarCType = 'int' | 'float' | 'String';
 
 interface GeneratorContext {
   workspace: Blockly.Workspace;
@@ -536,6 +545,41 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
   }
 }
 
+// eslint-disable-next-line no-control-regex
+const BLOCK_MARKER_RE = /\u0001BLK:([^\u0002]+)\u0002/g;
+
+function markBlock(blockId: string, code: string): string {
+  if (!code) return code;
+  return `\u0001BLK:${blockId}\u0002${code}`;
+}
+
+function stripBlockMarkersAndBuildMap(rawCode: string): {
+  code: string;
+  blockLineMap: Record<string, number[]>;
+} {
+  const blockLineMap: Record<string, number[]> = {};
+  const lines = rawCode.split('\n');
+  const cleanedLines = lines.map((line, index) => {
+    const lineNum = index + 1;
+    let match: RegExpExecArray | null;
+    BLOCK_MARKER_RE.lastIndex = 0;
+    while ((match = BLOCK_MARKER_RE.exec(line)) !== null) {
+      const id = match[1];
+      if (!blockLineMap[id]) {
+        blockLineMap[id] = [];
+      }
+      if (!blockLineMap[id].includes(lineNum)) {
+        blockLineMap[id].push(lineNum);
+      }
+    }
+    return line.replace(BLOCK_MARKER_RE, '');
+  });
+  return {
+    code: cleanedLines.join('\n'),
+    blockLineMap,
+  };
+}
+
 function generateStatementChain(
   startBlock: Blockly.Block | null,
   ctx: GeneratorContext,
@@ -544,7 +588,7 @@ function generateStatementChain(
   let current: Blockly.Block | null = startBlock;
   while (current) {
     const stmt = generateSingleStatement(current, ctx);
-    if (stmt) lines.push(stmt);
+    if (stmt) lines.push(markBlock(current.id, stmt));
     current = current.getNextBlock();
   }
   return lines.join('\n');
@@ -635,28 +679,42 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       const returnBlock = proc.getInputTargetBlock('RETURN');
       const retType = inferExprType(returnBlock, ctx);
       const retExpr = generateValue(returnBlock, ctx, retType === 'String' ? '""' : '0');
-      const fullBody = [bodyCode, `return ${retExpr};`].filter(Boolean).join('\n');
+      const fullBody = [bodyCode, markBlock(proc.id, `return ${retExpr};`)]
+        .filter(Boolean)
+        .join('\n');
       functionDefs.push(
-        `${retType} ${cName}(${paramDecls.join(', ')}) {\n${indentBlock(fullBody)}\n}`,
+        markBlock(
+          proc.id,
+          `${retType} ${cName}(${paramDecls.join(', ')}) {\n${indentBlock(fullBody)}\n}`,
+        ),
       );
     } else {
       functionDefs.push(
-        `void ${cName}(${paramDecls.join(', ')}) {\n${bodyCode ? indentBlock(bodyCode) + '\n' : ''}}`,
+        markBlock(
+          proc.id,
+          `void ${cName}(${paramDecls.join(', ')}) {\n${bodyCode ? indentBlock(bodyCode) + '\n' : ''}}`,
+        ),
       );
     }
   }
+
+  const setupHatIds: string[] = [];
+  const loopHatIds: string[] = [];
 
   // 2. Generate event hat stacks
   for (const top of topBlocks) {
     if (!top.isEnabled()) continue;
 
     if (top.type === 'arduino_setup') {
+      setupHatIds.push(top.id);
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) setupChunks.push(body);
     } else if (top.type === 'arduino_loop') {
+      loopHatIds.push(top.id);
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) loopChunks.push(body);
     } else if (top.type === 'scratch_when_flag_clicked') {
+      setupHatIds.push(top.id);
       // Split Scratch 3 "when flag clicked" stack at top-level "forever" block:
       // blocks before forever -> setup(); blocks inside forever -> loop().
       const beforeForever: string[] = [];
@@ -666,12 +724,13 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       while (current) {
         if (current.type === 'control_forever' && current.isEnabled()) {
           foundForever = true;
+          loopHatIds.push(current.id);
           const foreverBody = generateStatementChain(current.getInputTargetBlock('BODY'), ctx);
           if (foreverBody) loopChunks.push(foreverBody);
           break;
         }
         const stmt = generateSingleStatement(current, ctx);
-        if (stmt) beforeForever.push(stmt);
+        if (stmt) beforeForever.push(markBlock(current.id, stmt));
         current = current.getNextBlock();
       }
 
@@ -717,6 +776,7 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   }
 
   const globalVarDecls: string[] = [];
+  const declaredVariables: DeclaredVariableInfo[] = [];
   for (const v of allVars) {
     if (procParamIds.has(v.getId())) continue;
     // Emit declared variables if used (or all non-param variables so beginners see them immediately)
@@ -726,6 +786,12 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     const note = cName !== v.name ? ` // 變數：${v.name}` : '';
     if (usedGlobalVarIds.has(v.getId()) || allVars.length <= 16) {
       globalVarDecls.push(`${cType} ${cName} = ${initVal};${note}`);
+      declaredVariables.push({
+        id: v.getId(),
+        name: v.name,
+        cName,
+        cType,
+      });
     }
   }
 
@@ -796,20 +862,25 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     sections.push(`// 自訂函式\n${functionDefs.join('\n\n')}`);
   }
 
+  const setupMarker = setupHatIds.map((id) => `\u0001BLK:${id}\u0002`).join('');
   const allSetupBody = [...autoSetupLines, ...setupChunks].filter(Boolean).join('\n');
   sections.push(
-    `void setup() {\n${allSetupBody ? indentBlock(allSetupBody) + '\n' : '  // 初始化設定\n'}}`,
+    `${setupMarker}void setup() {\n${allSetupBody ? indentBlock(allSetupBody) + '\n' : '  // 初始化設定\n'}}`,
   );
 
+  const loopMarker = loopHatIds.map((id) => `\u0001BLK:${id}\u0002`).join('');
   const allLoopBody = loopChunks.filter(Boolean).join('\n\n');
   sections.push(
-    `void loop() {\n${allLoopBody ? indentBlock(allLoopBody) + '\n' : '  // 主迴圈\n'}}`,
+    `${loopMarker}void loop() {\n${allLoopBody ? indentBlock(allLoopBody) + '\n' : '  // 主迴圈\n'}}`,
   );
 
-  const code = sections.join('\n\n') + '\n';
+  const rawCode = sections.join('\n\n') + '\n';
+  const { code, blockLineMap } = stripBlockMarkersAndBuildMap(rawCode);
 
   return {
     code,
+    blockLineMap,
+    variables: declaredVariables,
     diagnostics: ctx.diagnostics,
     stats: {
       blockCount: allBlocks.length,

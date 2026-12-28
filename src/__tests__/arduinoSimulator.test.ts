@@ -1,0 +1,98 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import * as Blockly from 'blockly';
+import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
+import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
+import { generateArduinoCode } from '../generator/arduinoGenerator';
+import { ArduinoSimulator, extractSimProgram } from '../simulator/arduinoSimulator';
+
+describe('ArduinoSimulator', () => {
+  beforeAll(() => {
+    registerArduinoBlocks();
+  });
+
+  function createSimFromState(state: Record<string, unknown>, initialUltrasonic = 25) {
+    const ws = new Blockly.Workspace();
+    Blockly.serialization.workspaces.load(state, ws);
+    const transpile = generateArduinoCode(ws);
+    const program = extractSimProgram(ws, transpile);
+    ws.dispose();
+    const sim = new ArduinoSimulator(program, { ultrasonicCm: initialUltrasonic });
+    return { sim, transpile };
+  }
+
+  it('steps through Blink in sync with exact generated C code line numbers', () => {
+    const blink = SAMPLE_PROJECTS.find((p) => p.id === 'blink')!;
+    const { sim, transpile } = createSimFromState(blink.state);
+    const lines = transpile.code.split('\n');
+
+    // Step 1: Serial.println("Arduino LED 閃爍啟動！") in setup()
+    const s1 = sim.step();
+    expect(s1.activeBlockId).toBeTruthy();
+    expect(s1.activeLines.length).toBeGreaterThan(0);
+    expect(lines[s1.activeLines[0] - 1]).toContain('Serial.println("Arduino LED 閃爍啟動！");');
+    expect(s1.serialLines[0]?.text).toBe('Arduino LED 閃爍啟動！');
+
+    // Step 2: digitalWrite(LED_BUILTIN, HIGH); in loop()
+    const s2 = sim.step();
+    expect(s2.loopIteration).toBe(1);
+    expect(lines[s2.activeLines[0] - 1]).toContain('digitalWrite(LED_BUILTIN, HIGH);');
+    expect(s2.pins.LED_BUILTIN?.value).toBe(1);
+
+    // Step 3: delay(1000);
+    const s3 = sim.step();
+    expect(lines[s3.activeLines[0] - 1]).toContain('delay(1000);');
+    expect(s3.suggestedDelayMs).toBe(1000);
+
+    // Step 4: digitalWrite(LED_BUILTIN, LOW);
+    const s4 = sim.step();
+    expect(lines[s4.activeLines[0] - 1]).toContain('digitalWrite(LED_BUILTIN, LOW);');
+    expect(s4.pins.LED_BUILTIN?.value).toBe(0);
+  });
+
+  it('tracks live variable values and change steps for PWM breathing example', () => {
+    const pwm = SAMPLE_PROJECTS.find((p) => p.id === 'pwm-breathing')!;
+    const { sim, transpile } = createSimFromState(pwm.state);
+
+    expect(transpile.variables.map((v) => v.name)).toContain('brightness');
+    const varId = transpile.variables.find((v) => v.name === 'brightness')!.id;
+
+    // Step 1: brightness = 0
+    const s1 = sim.step();
+    expect(s1.variables[varId].value).toBe(0);
+
+    // Step 2: enter repeat 51 times
+    sim.step();
+    // Step 3: analogWrite(9, brightness)
+    const s3 = sim.step();
+    expect(s3.pins['9']?.value).toBe(0);
+
+    // Step 4: brightness += 5
+    const s4 = sim.step();
+    expect(s4.variables[varId].prevValue).toBe(0);
+    expect(s4.variables[varId].value).toBe(5);
+    expect(s4.variables[varId].changedAtStep).toBe(s4.stepCount);
+  });
+
+  it('reacts to interactive virtual ultrasonic distance changes mid-simulation', () => {
+    const alarm = SAMPLE_PROJECTS.find((p) => p.id === 'ultrasonic-alarm')!;
+    const { sim, transpile } = createSimFromState(alarm.state, 12);
+    const distId = transpile.variables.find((v) => v.name === 'distance')!.id;
+
+    // Run until buzzer activates (distance 12 < 20 -> tone(8, 880, 150))
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 6; i++) {
+      snap = sim.step();
+    }
+    expect(snap.variables[distId].value).toBe(12);
+    expect(snap.buzzer?.active).toBe(true);
+    expect(snap.buzzer?.freq).toBe(880);
+
+    // Change simulated ultrasonic distance to 50 cm (> 20) -> next loop calls noTone(8)
+    sim.setUltrasonicInput(50);
+    for (let i = 0; i < 6; i++) {
+      snap = sim.step();
+    }
+    expect(snap.variables[distId].value).toBe(50);
+    expect(snap.buzzer?.active).toBe(false);
+  });
+});

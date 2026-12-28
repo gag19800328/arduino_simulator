@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js/lib/core';
 import cpp from 'highlight.js/lib/languages/cpp';
 import {
@@ -9,22 +9,30 @@ import {
   Download,
   Info,
   Minus,
+  Pause,
+  Play,
   Plus,
+  Square,
+  StepForward,
 } from 'lucide-react';
 import type { TranspileResult } from '../generator/arduinoGenerator';
 import { ARDUINO_BOARDS } from '../services/arduinoCli';
 import { useArduinoBuild } from '../hooks/useArduinoBuild';
 import { useSerialMonitor } from '../hooks/useSerialMonitor';
+import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
 import { ArduinoBuildBar } from './ArduinoBuildBar';
 import { OutputDock } from './OutputDock';
 
 hljs.registerLanguage('cpp', cpp);
+
+type SimulatorState = ReturnType<typeof useArduinoSimulator>;
 
 interface CodePanelProps {
   projectName: string;
   transpileResult: TranspileResult;
   extraNotes: string[];
   onDownloadIno: () => void;
+  simulator: SimulatorState;
 }
 
 export const CodePanel: React.FC<CodePanelProps> = ({
@@ -32,14 +40,30 @@ export const CodePanel: React.FC<CodePanelProps> = ({
   transpileResult,
   extraNotes,
   onDownloadIno,
+  simulator,
 }) => {
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState(13);
+  const activeLineRowRef = useRef<HTMLTableRowElement | null>(null);
+
   const build = useArduinoBuild(transpileResult.code);
   const cliAvailable = !!build.status?.available;
   const serial = useSerialMonitor(build.port, cliAvailable);
   const selectedBoardLabel =
     ARDUINO_BOARDS.find((b) => b.fqbn === build.fqbn)?.label ?? 'Arduino';
+
+  const activeLineSet = useMemo(
+    () => new Set(simulator.snapshot.activeLines),
+    [simulator.snapshot.activeLines],
+  );
+  const firstActiveLine = simulator.snapshot.activeLines[0] ?? null;
+
+  // Auto-scroll highlighted C line into view when stepping or running
+  useEffect(() => {
+    if (firstActiveLine !== null && activeLineRowRef.current) {
+      activeLineRowRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [firstActiveLine, simulator.snapshot.stepCount]);
 
   const highlightedLines = useMemo(() => {
     const rawLines = transpileResult.code.replace(/\n$/, '').split('\n');
@@ -55,7 +79,6 @@ export const CodePanel: React.FC<CodePanelProps> = ({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback for offline file:// or restricted clipboard contexts
       const textarea = document.createElement('textarea');
       textarea.value = transpileResult.code;
       document.body.appendChild(textarea);
@@ -72,6 +95,8 @@ export const CodePanel: React.FC<CodePanelProps> = ({
     '.ino';
 
   const { stats, diagnostics } = transpileResult;
+  const simPhase = simulator.snapshot.phase;
+  const simRunning = simPhase === 'running';
 
   return (
     <section className="code-pane" aria-label="Arduino C/C++ 即時轉譯程式碼">
@@ -122,7 +147,63 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         </div>
       </div>
 
+      {/* 實體開發板：Arduino CLI 驗證 / 上傳 */}
       <ArduinoBuildBar build={build} />
+
+      {/* 純模擬器：C 端執行 / 單步執行 / 停止（與 Scratch 端完全同步高亮） */}
+      <div className="code-sim-bar" role="toolbar" aria-label="Arduino C 模擬執行控制">
+        <span className="code-sim-label">模擬器</span>
+        {simRunning ? (
+          <button
+            type="button"
+            className="sim-c-btn pause"
+            onClick={simulator.pause}
+            title="暫停模擬執行"
+          >
+            <Pause size={13} />
+            暫停
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="sim-c-btn run"
+            onClick={simulator.run}
+            title="在模擬器中連續執行（不連接實體 Arduino）"
+          >
+            <Play size={13} />
+            {simPhase === 'paused' ? '繼續執行' : '模擬執行'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="sim-c-btn step"
+          onClick={simulator.step}
+          title="在 Arduino C 端單步執行下一行，並同步高亮 Scratch 積木"
+        >
+          <StepForward size={13} />
+          單步執行
+        </button>
+
+        <button
+          type="button"
+          className="sim-c-btn stop"
+          onClick={simulator.stop}
+          disabled={simPhase === 'idle'}
+          title="停止模擬並清除高亮"
+        >
+          <Square size={11} />
+          停止
+        </button>
+
+        <span className="code-sim-hint">
+          {simPhase === 'idle'
+            ? '純模擬執行（不影響實體 Arduino），兩側同步高亮'
+            : firstActiveLine
+              ? `目前高亮：第 ${firstActiveLine} 行 · ${simulator.snapshot.statusMessage}`
+              : simulator.snapshot.statusMessage}
+        </span>
+      </div>
 
       <div className="stats-strip">
         <span className="stat-chip">積木：{stats.blockCount}</span>
@@ -153,19 +234,35 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         <table className="code-table">
           <tbody>
             {highlightedLines.map((html, idx) => {
-              const errorMessage = build.errorLines.get(idx + 1);
+              const lineNum = idx + 1;
+              const errorMessage = build.errorLines.get(lineNum);
+              const isSimActive = activeLineSet.has(lineNum);
+              const rowClass = [
+                isSimActive ? 'code-line-sim-active' : '',
+                errorMessage ? 'code-line-error' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
               return (
-              <tr
-                key={idx}
-                className={errorMessage ? 'code-line-error' : undefined}
-                title={errorMessage ? `編譯錯誤：${errorMessage}` : undefined}
-              >
-                <td className="code-line-num">{idx + 1}</td>
-                <td
-                  className="code-line-content"
-                  dangerouslySetInnerHTML={{ __html: html }}
-                />
-              </tr>
+                <tr
+                  key={idx}
+                  ref={lineNum === firstActiveLine ? activeLineRowRef : undefined}
+                  className={rowClass || undefined}
+                  title={errorMessage ? `編譯錯誤：${errorMessage}` : undefined}
+                >
+                  <td className="code-line-num">
+                    {isSimActive && (
+                      <span className="sim-line-arrow" aria-hidden="true">
+                        ▶
+                      </span>
+                    )}
+                    {lineNum}
+                  </td>
+                  <td
+                    className="code-line-content"
+                    dangerouslySetInnerHTML={{ __html: html }}
+                  />
+                </tr>
               );
             })}
           </tbody>
@@ -197,6 +294,9 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         run={build.run}
         onClearBuild={build.clearRun}
         serial={serial}
+        simulator={simulator}
+        usedPins={stats.usedPins}
+        usesUltrasonic={stats.usesUltrasonic}
         selectedPort={build.port}
         selectedBoardLabel={selectedBoardLabel}
         cliAvailable={cliAvailable}

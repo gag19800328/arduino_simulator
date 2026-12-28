@@ -227,20 +227,131 @@ body,
   position: relative;
 }
 
-.workspace-floating-tools {
+.workspace-top-bar {
   position: absolute;
+  left: 164px;
   right: 16px;
-  top: 12px;
+  top: 10px;
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.workspace-floating-tools {
+  pointer-events: auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(6px);
   border: 1px solid var(--border-light);
   border-radius: 8px;
   padding: 4px;
   box-shadow: var(--shadow-sm);
+}
+
+/* Scratch-side Simulator Controls */
+.workspace-sim-tools {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 5px 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  flex-wrap: wrap;
+}
+
+.sim-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s, transform 0.1s;
+}
+
+.sim-pill-btn.run {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.sim-pill-btn.pause {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.sim-pill-btn.step {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.sim-pill-btn.stop {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.sim-pill-btn.stop:hover:not(:disabled) {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.sim-pill-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.sim-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sim-speed-select {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 6px;
+  outline: none;
+}
+
+.sim-state-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sim-state-badge.running {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.sim-state-badge.paused {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* Synchronized Scratch Block Execution Glow */
+.sim-active-block > .blocklyPath {
+  stroke: #facc15 !important;
+  stroke-width: 4.5px !important;
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.95));
 }
 
 .tool-icon-btn {
@@ -594,6 +705,107 @@ body,
   to {
     transform: rotate(360deg);
   }
+}
+
+/* Code-side Simulator Bar */
+.code-sim-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #0f2537;
+  border-bottom: 1px solid var(--border-dark);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.code-sim-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sim-c-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: #ffffff;
+  transition: filter 0.15s;
+}
+
+.sim-c-btn.run {
+  background: #16a34a;
+  border-color: #22c55e;
+}
+
+.sim-c-btn.pause {
+  background: #d97706;
+  border-color: #f59e0b;
+}
+
+.sim-c-btn.step {
+  background: #2563eb;
+  border-color: #3b82f6;
+}
+
+.sim-c-btn.stop {
+  background: #334155;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+.sim-c-btn.stop:hover:not(:disabled) {
+  background: #dc2626;
+  border-color: #ef4444;
+}
+
+.sim-c-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.sim-c-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.code-sim-hint {
+  margin-left: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 120px;
+}
+
+/* Synchronized C Line Execution Highlight */
+.code-line-sim-active {
+  background: rgba(250, 204, 21, 0.2) !important;
+  box-shadow: inset 3px 0 0 #facc15;
+}
+
+.code-line-sim-active .code-line-num {
+  color: #fde047;
+  font-weight: 700;
+}
+
+.sim-line-arrow {
+  color: #facc15;
+  margin-right: 4px;
+  font-size: 0.85em;
 }
 
 /* Compile error line highlight */
@@ -958,6 +1170,275 @@ body,
 
 .serial-text {
   color: #e2e8f0;
+}
+
+/* Watch Variables Tab */
+.watch-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  font-size: 12px;
+  color: #e2e8f0;
+  flex-shrink: 0;
+}
+
+.watch-status-msg {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.watch-status-meta {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.watch-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #0c1626;
+  border-bottom: 1px solid #1e293b;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.watch-picker-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.watch-empty-inline {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.watch-picker-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.watch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.watch-chip input {
+  accent-color: #facc15;
+  margin: 0;
+  cursor: pointer;
+}
+
+.watch-chip.checked {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.watch-picker-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.watch-mini-btn {
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.watch-mini-btn:hover:not(:disabled) {
+  background: #334155;
+  color: #ffffff;
+}
+
+.watch-mini-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.watch-body-scroll {
+  flex: 1;
+  overflow: auto;
+  background: #070d19;
+  padding: 6px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.watch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.watch-table th {
+  text-align: left;
+  padding: 5px 8px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  border-bottom: 1px solid #1e293b;
+}
+
+.watch-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #111c30;
+  color: #e2e8f0;
+}
+
+.watch-row-changed {
+  background: rgba(250, 204, 21, 0.14);
+}
+
+.watch-var-name {
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.watch-var-cname {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.watch-var-type {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.14);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.watch-var-val-cell {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-weight: 700;
+}
+
+.watch-prev-val {
+  color: #94a3b8;
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.watch-cur-val {
+  color: #fde047;
+}
+
+.watch-empty-box {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.sim-hardware-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+}
+
+.sim-hw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  background: #020617;
+}
+
+.sim-hw-chip.on {
+  color: #fef08a;
+  border-color: rgba(250, 204, 21, 0.6);
+  background: rgba(250, 204, 21, 0.16);
+}
+
+.sim-sensor-btn {
+  border: 1px solid #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.sim-sensor-btn.pressed {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.sim-sensor-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.sim-sensor-slider input[type='range'] {
+  width: 96px;
+  accent-color: #38bdf8;
+}
+
+.sim-serial-box {
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  background: #020617;
+  padding: 6px 8px;
+  max-height: 92px;
+  overflow: auto;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+}
+
+.sim-serial-label {
+  font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  margin-bottom: 4px;
 }
 
 /* Diagnostics Bar */
