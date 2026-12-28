@@ -72,6 +72,26 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       return { ok: false, error: `電路元件「${id}」標籤格式無效` };
     }
 
+    const sensorNumFields = [
+      'distanceCm',
+      'hallValue',
+      'lux',
+      'temperature',
+      'humidity',
+      'joyX',
+      'joyY',
+    ] as const;
+    const sensorProps: Partial<CircuitComponent> = {};
+    for (const key of sensorNumFields) {
+      const val = item[key];
+      if (val !== undefined) {
+        if (typeof val !== 'number' || !Number.isFinite(val)) {
+          return { ok: false, error: `電路元件「${id}」屬性 ${key} 必須為有效數值` };
+        }
+        sensorProps[key] = val;
+      }
+    }
+
     const sanitized: CircuitComponent = {
       id,
       type: type as CircuitComponentType,
@@ -82,6 +102,7 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
       ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),
       ...(item.label !== undefined ? { label: item.label } : {}),
+      ...sensorProps,
     };
     components.push(sanitized);
     compById.set(id, sanitized);

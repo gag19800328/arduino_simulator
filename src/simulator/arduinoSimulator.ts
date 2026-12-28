@@ -1,7 +1,10 @@
+import { B5016_ICON_BITMAPS, type B5016IconKey } from '../circuit/board5016BIcons';
 import type { VarCType } from '../generator/arduinoGenerator';
 import {
+  createDefaultBoard5016BState,
   extractSimProgram,
   type SimBlockNode,
+  type SimBoard5016BState,
   type SimPinReadProvider,
   type SimPinState,
   type SimProgram,
@@ -13,8 +16,10 @@ import {
 } from './simTypes';
 
 export {
+  createDefaultBoard5016BState,
   extractSimProgram,
   type SimBlockNode,
+  type SimBoard5016BState,
   type SimPinReadProvider,
   type SimPinState,
   type SimProgram,
@@ -24,6 +29,12 @@ export {
   type SimValue,
   type SimVariableState,
 };
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const to2 = (n: number) => clampByte(n).toString(16).padStart(2, '0');
+  return `#${to2(r)}${to2(g)}${to2(b)}`;
+}
 
 const MAX_CALL_DEPTH = 32;
 const MAX_SERIAL_LINES = 500;
@@ -80,6 +91,7 @@ export class ArduinoSimulator {
   private pins: Record<string, SimPinState> = {};
   private servos: Record<string, number> = {};
   private buzzer: { pin: string; freq: number; active: boolean } | null = null;
+  private board5016B: SimBoard5016BState = createDefaultBoard5016BState();
   private serialLines: SimSerialEntry[] = [];
   private nextSerialId = 1;
   private statusMessage = '準備就緒，點擊「執行」或「單步執行」開始模擬';
@@ -154,6 +166,7 @@ export class ArduinoSimulator {
     this.pins = {};
     this.servos = {};
     this.buzzer = null;
+    this.board5016B = createDefaultBoard5016BState();
     this.serialLines = [];
     this.nextSerialId = 1;
     this.statusMessage = '模擬器已重置';
@@ -222,6 +235,12 @@ export class ArduinoSimulator {
       pins: pinsCopy,
       servos: { ...this.servos },
       buzzer: this.buzzer ? { ...this.buzzer } : null,
+      board5016B: {
+        ...this.board5016B,
+        stripPixels: [...this.board5016B.stripPixels],
+        matrixRows: [...this.board5016B.matrixRows],
+        oledLines: [...this.board5016B.oledLines],
+      },
       serialLines: this.serialLines.map((l) => ({ ...l })),
       statusMessage: this.statusMessage,
       suggestedDelayMs: this.suggestedDelayMs,
@@ -431,6 +450,45 @@ export class ArduinoSimulator {
 
       case 'arduino_ultrasonic_read':
         return this.sensors.ultrasonicCm;
+
+      case 'b5016_ultrasonic': {
+        const v = this.pinReadProvider?.readUltrasonicCm?.();
+        return typeof v === 'number' && Number.isFinite(v) ? v : this.sensors.ultrasonicCm;
+      }
+
+      case 'b5016_dht_read': {
+        const metric = String(node.fields.METRIC ?? 'TEMP');
+        if (metric === 'HUMI') {
+          const v = this.pinReadProvider?.readHumidity?.();
+          return typeof v === 'number' && Number.isFinite(v) ? v : 60;
+        }
+        const v = this.pinReadProvider?.readTemperatureC?.();
+        return typeof v === 'number' && Number.isFinite(v) ? v : 25;
+      }
+
+      case 'b5016_light_lux': {
+        const v = this.pinReadProvider?.readLightLux?.();
+        return typeof v === 'number' && Number.isFinite(v) ? v : 350;
+      }
+
+      case 'b5016_hall_read': {
+        const v = this.pinReadProvider?.readHall?.();
+        return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 512;
+      }
+
+      case 'b5016_joystick_axis': {
+        const axis = String(node.fields.AXIS ?? 'X');
+        const v =
+          axis === 'Y'
+            ? this.pinReadProvider?.readJoystickY?.()
+            : this.pinReadProvider?.readJoystickX?.();
+        return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 512;
+      }
+
+      case 'b5016_joystick_pressed': {
+        const pressed = this.pinReadProvider?.readJoystickPressed?.();
+        return Boolean(pressed);
+      }
 
       case 'arduino_map': {
         const v = toNumber(this.evalExpr(node.inputs.VALUE ?? null));
@@ -784,6 +842,146 @@ export class ArduinoSimulator {
         this.servos[pin] = angle;
         this.pins[pin] = { pin, mode: 'SERVO', value: angle };
         this.markStep(node.id, `伺服馬達腳位 ${pin} → ${angle}°`);
+        yield;
+        return;
+      }
+
+      // 5016B 教具板致動器與顯示模組
+      case 'b5016_motor_run': {
+        const dir = String(node.fields.DIR ?? 'FWD');
+        const rawSpeed = Math.max(0, Math.min(255, Math.round(toNumber(this.evalExpr(node.inputs.SPEED ?? null)))));
+        const signed = dir === 'REV' ? -rawSpeed : rawSpeed;
+        this.board5016B.motorSpeed = signed;
+        this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: signed < 0 ? 1 : 0 };
+        this.pins['3'] = { pin: '3', mode: 'PWM', value: Math.abs(signed) };
+        this.markStep(node.id, `5016B 減速馬達${dir === 'REV' ? '反轉' : '正轉'} 速度 ${rawSpeed}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_motor_stop': {
+        this.board5016B.motorSpeed = 0;
+        this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: 0 };
+        this.pins['3'] = { pin: '3', mode: 'OUTPUT', value: 0 };
+        this.markStep(node.id, '5016B 減速馬達停止');
+        yield;
+        return;
+      }
+
+      case 'b5016_servo': {
+        const angle = Math.max(0, Math.min(180, Math.round(toNumber(this.evalExpr(node.inputs.ANGLE ?? null)))));
+        this.board5016B.servoAngle = angle;
+        this.servos['6'] = angle;
+        this.pins['6'] = { pin: '6', mode: 'SERVO', value: angle };
+        this.markStep(node.id, `5016B 伺服馬達 (D6) → ${angle}°`);
+        yield;
+        return;
+      }
+
+      case 'b5016_buzzer_state': {
+        const on = String(node.fields.STATE ?? 'OFF') === 'ON';
+        this.board5016B.buzzerOn = on;
+        this.board5016B.buzzerFreq = on ? 2000 : 0;
+        this.buzzer = { pin: '8', freq: on ? 2000 : 0, active: on };
+        // 低電位觸發：鳴叫為 LOW(0)，關閉為 HIGH(1)
+        this.pins['8'] = { pin: '8', mode: 'OUTPUT', value: on ? 0 : 1 };
+        this.markStep(node.id, `5016B 蜂鳴器 (D8) → ${on ? '鳴叫 (LOW)' : '關閉 (HIGH)'}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_buzzer_tone': {
+        const freq = Math.max(0, Math.round(toNumber(this.evalExpr(node.inputs.FREQ ?? null))));
+        const dur = Math.max(0, Math.round(toNumber(this.evalExpr(node.inputs.DURATION ?? null))));
+        const active = freq > 0;
+        this.board5016B.buzzerOn = active;
+        this.board5016B.buzzerFreq = freq;
+        this.buzzer = { pin: '8', freq, active };
+        this.pins['8'] = { pin: '8', mode: 'OUTPUT', value: active ? 0 : 1 };
+        this.markStep(node.id, `5016B 蜂鳴器 (D8)：${freq} Hz（${dur} ms）`);
+        yield;
+        return;
+      }
+
+      case 'b5016_strip_pixel': {
+        const idx = Math.round(toNumber(this.evalExpr(node.inputs.INDEX ?? null)));
+        const r = toNumber(this.evalExpr(node.inputs.R ?? null));
+        const g = toNumber(this.evalExpr(node.inputs.G ?? null));
+        const b = toNumber(this.evalExpr(node.inputs.B ?? null));
+        const hex = rgbToHex(r, g, b);
+        if (idx >= 1 && idx <= 8) {
+          this.board5016B.stripPixels[idx - 1] = hex;
+        }
+        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 1 };
+        this.markStep(node.id, `5016B 燈條第 ${idx} 顆 → ${hex}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_strip_fill': {
+        const r = toNumber(this.evalExpr(node.inputs.R ?? null));
+        const g = toNumber(this.evalExpr(node.inputs.G ?? null));
+        const b = toNumber(this.evalExpr(node.inputs.B ?? null));
+        const hex = rgbToHex(r, g, b);
+        this.board5016B.stripPixels = Array.from({ length: 8 }, () => hex);
+        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 1 };
+        this.markStep(node.id, `5016B 燈條全部 → ${hex}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_strip_clear': {
+        this.board5016B.stripPixels = Array.from({ length: 8 }, () => '#1e293b');
+        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 0 };
+        this.markStep(node.id, '5016B 燈條全部熄滅');
+        yield;
+        return;
+      }
+
+      case 'b5016_matrix_icon': {
+        const iconKey = String(node.fields.ICON ?? 'SMILE') as B5016IconKey;
+        const bitmap = B5016_ICON_BITMAPS[iconKey] ?? B5016_ICON_BITMAPS.SMILE;
+        this.board5016B.matrixRows = [...bitmap];
+        this.markStep(node.id, `5016B 8×8 矩陣顯示圖示：${iconKey}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_matrix_pixel': {
+        const row = Math.round(toNumber(this.evalExpr(node.inputs.ROW ?? null)));
+        const col = Math.round(toNumber(this.evalExpr(node.inputs.COL ?? null)));
+        const on = String(node.fields.STATE ?? '1') === '1';
+        if (row >= 0 && row < 8 && col >= 0 && col < 8) {
+          const mask = 0x80 >> col;
+          this.board5016B.matrixRows[row] = on
+            ? this.board5016B.matrixRows[row] | mask
+            : this.board5016B.matrixRows[row] & ~mask;
+        }
+        this.markStep(node.id, `5016B 8×8 矩陣 (${row}, ${col}) → ${on ? '亮' : '滅'}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_matrix_clear': {
+        this.board5016B.matrixRows = [0, 0, 0, 0, 0, 0, 0, 0];
+        this.markStep(node.id, '5016B 8×8 矩陣清除畫面');
+        yield;
+        return;
+      }
+
+      case 'b5016_oled_print': {
+        const row = Math.max(1, Math.min(4, Number(node.fields.ROW ?? 1)));
+        const val = yield* this.evalExprStepwise(node.inputs.TEXT ?? null, ctrl);
+        const text = String(val).slice(0, 21);
+        this.board5016B.oledLines[row - 1] = text;
+        this.markStep(node.id, `5016B OLED 第 ${row} 行：${text}`);
+        yield;
+        return;
+      }
+
+      case 'b5016_oled_clear': {
+        this.board5016B.oledLines = ['', '', '', ''];
+        this.markStep(node.id, '5016B OLED 清除畫面');
         yield;
         return;
       }

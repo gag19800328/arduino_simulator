@@ -8,6 +8,7 @@ import {
 import type { CircuitState } from '../circuit/circuitTypes';
 import {
   ArduinoSimulator,
+  createDefaultBoard5016BState,
   type SimPinReadProvider,
   type SimProgram,
   type SimSensorInputs,
@@ -36,6 +37,7 @@ const EMPTY_SNAPSHOT: SimSnapshot = {
   pins: {},
   servos: {},
   buzzer: null,
+  board5016B: createDefaultBoard5016BState(),
   serialLines: [],
   statusMessage: '尚未啟動模擬器，點擊「執行」或「單步執行」開始模擬',
   suggestedDelayMs: 0,
@@ -92,6 +94,38 @@ export function useArduinoSimulator(
             const topo = buildCircuitTopology(circuitStateRef.current);
             const solved = solveCircuitFromTopology(topo, pins, true);
             return solved.analogInputs[pin];
+          },
+          readUltrasonicCm() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'ultrasonic_hcsr04');
+            return c?.distanceCm;
+          },
+          readHall() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'hall_sensor');
+            return c?.hallValue;
+          },
+          readLightLux() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'light_bh1750');
+            return c?.lux;
+          },
+          readTemperatureC() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'dht11');
+            return c?.temperature;
+          },
+          readHumidity() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'dht11');
+            return c?.humidity;
+          },
+          readJoystickX() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
+            return c?.joyX;
+          },
+          readJoystickY() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
+            return c?.joyY;
+          },
+          readJoystickPressed() {
+            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
+            return c ? Boolean(c.pressed) : undefined;
           },
         }
       : undefined;

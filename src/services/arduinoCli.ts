@@ -10,8 +10,8 @@ export interface ArduinoBoardOption {
 
 export const ARDUINO_BOARDS: ArduinoBoardOption[] = [
   { label: 'Arduino Uno', fqbn: 'arduino:avr:uno' },
-  { label: 'Arduino Nano', fqbn: 'arduino:avr:nano:cpu=atmega328' },
-  { label: 'Arduino Nano（舊版 Bootloader）', fqbn: 'arduino:avr:nano:cpu=atmega328old' },
+  { label: 'Arduino Nano / 5016B 教具板', fqbn: 'arduino:avr:nano:cpu=atmega328' },
+  { label: 'Arduino Nano / 5016B（舊版 Bootloader）', fqbn: 'arduino:avr:nano:cpu=atmega328old' },
   { label: 'Arduino Mega 2560', fqbn: 'arduino:avr:mega:cpu=atmega2560' },
   { label: 'Arduino Leonardo', fqbn: 'arduino:avr:leonardo' },
 ];

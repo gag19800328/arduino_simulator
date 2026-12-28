@@ -25,6 +25,7 @@ interface CircuitToolbarProps {
   onStopSim: () => void;
   onChangeResistance: (compId: string, ohms: number) => void;
   onChangeLedColor: (compId: string, color: LedColorName) => void;
+  onUpdateComponentProp?: (compId: string, patch: Partial<CircuitComponent>) => void;
   onRotateSelected: () => void;
   onResetWireRoute?: () => void;
   onDeleteSelected: () => void;
@@ -44,6 +45,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onStopSim,
   onChangeResistance,
   onChangeLedColor,
+  onUpdateComponentProp,
   onRotateSelected,
   onResetWireRoute,
   onDeleteSelected,
@@ -177,6 +179,110 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                   </option>
                 ))}
               </select>
+            )}
+
+            {selectedComp?.type === 'ultrasonic_hcsr04' && onUpdateComponentProp && (
+              <label className="circuit-sensor-slider" title="調整超音波測距數值">
+                距離 {Math.round(selectedComp.distanceCm ?? 25)} cm
+                <input
+                  type="range"
+                  min={2}
+                  max={200}
+                  value={selectedComp.distanceCm ?? 25}
+                  onChange={(e) =>
+                    onUpdateComponentProp(selectedComp.id, { distanceCm: Number(e.target.value) })
+                  }
+                />
+              </label>
+            )}
+
+            {selectedComp?.type === 'hall_sensor' && onUpdateComponentProp && (
+              <label className="circuit-sensor-slider" title="調整霍爾磁場數值">
+                磁場 {Math.round(selectedComp.hallValue ?? 512)}
+                <input
+                  type="range"
+                  min={0}
+                  max={1023}
+                  value={selectedComp.hallValue ?? 512}
+                  onChange={(e) =>
+                    onUpdateComponentProp(selectedComp.id, { hallValue: Number(e.target.value) })
+                  }
+                />
+              </label>
+            )}
+
+            {selectedComp?.type === 'light_bh1750' && onUpdateComponentProp && (
+              <label className="circuit-sensor-slider" title="調整環境光照度">
+                照度 {Math.round(selectedComp.lux ?? 350)} lx
+                <input
+                  type="range"
+                  min={0}
+                  max={2000}
+                  step={10}
+                  value={selectedComp.lux ?? 350}
+                  onChange={(e) =>
+                    onUpdateComponentProp(selectedComp.id, { lux: Number(e.target.value) })
+                  }
+                />
+              </label>
+            )}
+
+            {selectedComp?.type === 'dht11' && onUpdateComponentProp && (
+              <>
+                <label className="circuit-sensor-slider" title="調整 DHT11 溫度">
+                  溫 {Math.round(selectedComp.temperature ?? 25)}°C
+                  <input
+                    type="range"
+                    min={0}
+                    max={50}
+                    value={selectedComp.temperature ?? 25}
+                    onChange={(e) =>
+                      onUpdateComponentProp(selectedComp.id, { temperature: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="circuit-sensor-slider" title="調整 DHT11 濕度">
+                  濕 {Math.round(selectedComp.humidity ?? 60)}%
+                  <input
+                    type="range"
+                    min={20}
+                    max={90}
+                    value={selectedComp.humidity ?? 60}
+                    onChange={(e) =>
+                      onUpdateComponentProp(selectedComp.id, { humidity: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              </>
+            )}
+
+            {selectedComp?.type === 'joystick' && onUpdateComponentProp && (
+              <>
+                <label className="circuit-sensor-slider" title="調整搖桿 X 軸 (A0)">
+                  X {Math.round(selectedComp.joyX ?? 512)}
+                  <input
+                    type="range"
+                    min={0}
+                    max={1023}
+                    value={selectedComp.joyX ?? 512}
+                    onChange={(e) =>
+                      onUpdateComponentProp(selectedComp.id, { joyX: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="circuit-sensor-slider" title="調整搖桿 Y 軸 (A1)">
+                  Y {Math.round(selectedComp.joyY ?? 512)}
+                  <input
+                    type="range"
+                    min={0}
+                    max={1023}
+                    value={selectedComp.joyY ?? 512}
+                    onChange={(e) =>
+                      onUpdateComponentProp(selectedComp.id, { joyY: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              </>
             )}
 
             {selectedComp &&

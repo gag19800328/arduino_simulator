@@ -13,6 +13,7 @@ export const SCRATCH_COLORS = {
   operators: { primary: '#59C059', secondary: '#46B946', tertiary: '#389438' },
   variables: { primary: '#FF8C1A', secondary: '#FF8000', tertiary: '#DB6E00' },
   functions: { primary: '#FF6680', secondary: '#FF4D6A', tertiary: '#FF3355' },
+  board5016b: { primary: '#10B981', secondary: '#059669', tertiary: '#047857' },
   comments: { primary: '#64748B', secondary: '#475569', tertiary: '#334155' },
 } as const;
 
@@ -62,6 +63,11 @@ export const scratchZelosTheme = Blockly.Theme.defineTheme('scratchZelosArduino'
       colourTertiary: SCRATCH_COLORS.functions.tertiary,
       hat: 'cap',
     },
+    board5016b_blocks: {
+      colourPrimary: SCRATCH_COLORS.board5016b.primary,
+      colourSecondary: SCRATCH_COLORS.board5016b.secondary,
+      colourTertiary: SCRATCH_COLORS.board5016b.tertiary,
+    },
     comments_blocks: {
       colourPrimary: SCRATCH_COLORS.comments.primary,
       colourSecondary: SCRATCH_COLORS.comments.secondary,
@@ -78,6 +84,7 @@ export const scratchZelosTheme = Blockly.Theme.defineTheme('scratchZelosArduino'
     operators_category: { colour: SCRATCH_COLORS.operators.primary },
     variables_category: { colour: SCRATCH_COLORS.variables.primary },
     functions_category: { colour: SCRATCH_COLORS.functions.primary },
+    board5016b_category: { colour: SCRATCH_COLORS.board5016b.primary },
     comments_category: { colour: SCRATCH_COLORS.comments.primary },
   },
   componentStyles: {

@@ -8,7 +8,18 @@ export type CircuitComponentType =
   | 'breadboard'
   | 'resistor'
   | 'led'
-  | 'button';
+  | 'button'
+  | 'dc_motor'
+  | 'servo_sg90'
+  | 'ultrasonic_hcsr04'
+  | 'buzzer_low'
+  | 'led_strip8'
+  | 'led_matrix_8x8'
+  | 'oled_ssd1306'
+  | 'hall_sensor'
+  | 'light_bh1750'
+  | 'dht11'
+  | 'joystick';
 
 export type LedColorName = 'red' | 'green' | 'yellow' | 'blue' | 'white';
 
@@ -30,8 +41,16 @@ export interface CircuitComponent {
   // Component-specific properties
   resistance?: number; // ohms for resistor (default 220)
   ledColor?: LedColorName; // for led (default 'red')
-  pressed?: boolean; // for button (interactive toggle)
+  pressed?: boolean; // for button / joystick SW (interactive toggle)
   label?: string;
+  // 5016B sensor properties
+  distanceCm?: number; // ultrasonic_hcsr04 (2..400)
+  hallValue?: number; // hall_sensor (0..1023)
+  lux?: number; // light_bh1750 (0..2000)
+  temperature?: number; // dht11 (0..50 C)
+  humidity?: number; // dht11 (20..90 %)
+  joyX?: number; // joystick X (0..1023)
+  joyY?: number; // joystick Y (0..1023)
 }
 
 export interface WireEndpoint {
@@ -298,7 +317,7 @@ function buildNanoPins(): PinDef[] {
     pins.push({ id: p.id, label: p.label, x: 38 + idx * 14, y: 12, arduinoPin: p.ap });
   });
 
-  // Bottom row (left to right): D13, 3V3, A0..A5, 5V, GND
+  // Bottom row (left to right): D13, 3V3, A0..A7, 5V, GND
   const botOrder: Array<{ id: string; label: string; ap: string }> = [
     { id: 'D13', label: 'D13 (LED)', ap: '13' },
     { id: '3V3', label: '3.3V', ap: '3V3' },
@@ -306,8 +325,10 @@ function buildNanoPins(): PinDef[] {
     { id: 'A1', label: 'A1', ap: 'A1' },
     { id: 'A2', label: 'A2', ap: 'A2' },
     { id: 'A3', label: 'A3', ap: 'A3' },
-    { id: 'A4', label: 'A4', ap: 'A4' },
-    { id: 'A5', label: 'A5', ap: 'A5' },
+    { id: 'A4', label: 'A4 (SDA)', ap: 'A4' },
+    { id: 'A5', label: 'A5 (SCL)', ap: 'A5' },
+    { id: 'A6', label: 'A6', ap: 'A6' },
+    { id: 'A7', label: 'A7', ap: 'A7' },
     { id: '5V', label: '5V', ap: '5V' },
     { id: 'GND_BOT', label: 'GND', ap: 'GND' },
   ];
@@ -446,6 +467,134 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
       { id: '2a', label: '按鈕 2A（右側）', x: 46, y: 12 },
       { id: '1b', label: '按鈕 1B（左側）', x: 6, y: 40 },
       { id: '2b', label: '按鈕 2B（右側）', x: 46, y: 40 },
+    ],
+  },
+  dc_motor: {
+    type: 'dc_motor',
+    name: '減速馬達 (5016B)',
+    width: 112,
+    height: 112,
+    pins: [
+      { id: 'INA', label: 'INA (D2)', x: 88, y: 106 },
+      { id: 'INB', label: 'INB (D3~)', x: 102, y: 106 },
+    ],
+  },
+  servo_sg90: {
+    type: 'servo_sg90',
+    name: '伺服馬達 SG90 (5016B)',
+    width: 110,
+    height: 76,
+    pins: [
+      { id: 'SIG', label: 'SIG (D6~)', x: 6, y: 24 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 38 },
+      { id: 'GND', label: 'GND', x: 6, y: 52 },
+    ],
+  },
+  ultrasonic_hcsr04: {
+    type: 'ultrasonic_hcsr04',
+    name: '超音波 HC-SR04 (5016B)',
+    width: 116,
+    height: 76,
+    pins: [
+      { id: 'VCC', label: 'VCC (5V)', x: 34, y: 70 },
+      { id: 'TRIG', label: 'TRIG (A2)', x: 50, y: 70 },
+      { id: 'ECHO', label: 'ECHO (A3)', x: 66, y: 70 },
+      { id: 'GND', label: 'GND', x: 82, y: 70 },
+    ],
+  },
+  buzzer_low: {
+    type: 'buzzer_low',
+    name: '低電位蜂鳴器 (5016B)',
+    width: 96,
+    height: 54,
+    pins: [
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 14 },
+      { id: 'IO', label: 'I/O (D8 低電位)', x: 6, y: 27 },
+      { id: 'GND', label: 'GND', x: 6, y: 40 },
+    ],
+  },
+  led_strip8: {
+    type: 'led_strip8',
+    name: '8 顆 RGB 燈條 (5016B)',
+    width: 176,
+    height: 36,
+    pins: [
+      { id: 'VCC', label: '5V', x: 6, y: 8 },
+      { id: 'DIN', label: 'DIN (D4)', x: 6, y: 18 },
+      { id: 'GND', label: 'GND', x: 6, y: 28 },
+    ],
+  },
+  led_matrix_8x8: {
+    type: 'led_matrix_8x8',
+    name: '8×8 LED 矩陣 (5016B)',
+    width: 132,
+    height: 102,
+    pins: [
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 20 },
+      { id: 'GND', label: 'GND', x: 6, y: 36 },
+      { id: 'DIN', label: 'DIN (D12)', x: 6, y: 52 },
+      { id: 'CS', label: 'CS (D10~)', x: 6, y: 68 },
+      { id: 'CLK', label: 'CLK (D11~)', x: 6, y: 84 },
+    ],
+  },
+  oled_ssd1306: {
+    type: 'oled_ssd1306',
+    name: 'OLED SSD1306 (5016B)',
+    width: 118,
+    height: 82,
+    pins: [
+      { id: 'GND', label: 'GND', x: 32, y: 6 },
+      { id: 'VCC', label: 'VCC (5V)', x: 50, y: 6 },
+      { id: 'SCL', label: 'SCL (A5)', x: 68, y: 6 },
+      { id: 'SDA', label: 'SDA (A4)', x: 86, y: 6 },
+    ],
+  },
+  hall_sensor: {
+    type: 'hall_sensor',
+    name: '霍爾感測器 HW-484 (5016B)',
+    width: 116,
+    height: 54,
+    pins: [
+      { id: 'AO', label: 'AO (A6)', x: 6, y: 12 },
+      { id: 'GND', label: 'GND', x: 6, y: 24 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 36 },
+      { id: 'DO', label: 'DO', x: 6, y: 46 },
+    ],
+  },
+  light_bh1750: {
+    type: 'light_bh1750',
+    name: '光照度 GY-30/BH1750 (5016B)',
+    width: 116,
+    height: 56,
+    pins: [
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 12 },
+      { id: 'GND', label: 'GND', x: 6, y: 23 },
+      { id: 'SCL', label: 'SCL (A5)', x: 6, y: 34 },
+      { id: 'SDA', label: 'SDA (A4)', x: 6, y: 45 },
+    ],
+  },
+  dht11: {
+    type: 'dht11',
+    name: '溫濕度 DHT11 (5016B)',
+    width: 112,
+    height: 56,
+    pins: [
+      { id: 'DATA', label: 'DATA (D5~)', x: 6, y: 14 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 28 },
+      { id: 'GND', label: 'GND', x: 6, y: 42 },
+    ],
+  },
+  joystick: {
+    type: 'joystick',
+    name: '搖桿 KY-023 (5016B)',
+    width: 108,
+    height: 82,
+    pins: [
+      { id: 'GND', label: 'GND', x: 6, y: 14 },
+      { id: 'VCC', label: '5V', x: 6, y: 28 },
+      { id: 'VRX', label: 'VRX (A0)', x: 6, y: 42 },
+      { id: 'VRY', label: 'VRY (A1)', x: 6, y: 56 },
+      { id: 'SW', label: 'SW (D7)', x: 6, y: 70 },
     ],
   },
 };

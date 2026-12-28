@@ -8,6 +8,8 @@ import {
   type CircuitComponent,
   type WireEndpoint,
 } from '../../circuit/circuitTypes';
+import type { SimBoard5016BState } from '../../simulator/simTypes';
+import { Board5016BComponentSvg } from './Board5016BComponentSvg';
 
 export interface HoveredPinInfo {
   componentId: string;
@@ -20,6 +22,8 @@ interface CircuitComponentSvgProps {
   comp: CircuitComponent;
   isSelected: boolean;
   solved: CircuitSolveResult;
+  board5016B: SimBoard5016BState;
+  simActive: boolean;
   pendingWireFrom: WireEndpoint | null;
   hoveredPin: HoveredPinInfo | null;
   onSelectAndStartDrag: (e: React.MouseEvent, comp: CircuitComponent) => void;
@@ -32,6 +36,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   comp,
   isSelected,
   solved,
+  board5016B,
+  simActive,
   pendingWireFrom,
   hoveredPin,
   onSelectAndStartDrag,
@@ -209,7 +215,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         />
         <rect x={0} y={30} width={28} height={36} rx={3} fill="#cbd5e1" stroke="#475569" strokeWidth={1.5} />
         <rect x={30} y={6} width={198} height={12} rx={2} fill="#0f172a" />
-        <rect x={30} y={78} width={142} height={12} rx={2} fill="#0f172a" />
+        <rect x={30} y={78} width={170} height={12} rx={2} fill="#0f172a" />
         <rect
           x={100}
           y={34}
@@ -428,6 +434,16 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           {pressed ? '已按下' : '點擊按鈕'}
         </text>
       </g>
+    );
+  } else {
+    body = (
+      <Board5016BComponentSvg
+        comp={comp}
+        isSelected={isSelected}
+        board5016B={board5016B}
+        simActive={simActive}
+        onToggleButton={onToggleButton}
+      />
     );
   }
 

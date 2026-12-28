@@ -58,6 +58,18 @@ const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: st
   { type: 'resistor', label: '電阻', desc: '限流保護' },
   { type: 'led', label: 'LED 燈', desc: '發光二極體' },
   { type: 'button', label: '按鈕開關', desc: '微動開關' },
+  // 5016B 教具板專屬元件
+  { type: 'dc_motor', label: '減速馬達', desc: '5016B · D2,D3~' },
+  { type: 'servo_sg90', label: '伺服馬達 SG90', desc: '5016B · D6~' },
+  { type: 'ultrasonic_hcsr04', label: '超音波測距', desc: '5016B · A2,A3' },
+  { type: 'buzzer_low', label: '低電位蜂鳴器', desc: '5016B · D8' },
+  { type: 'led_strip8', label: '8 顆 RGB 燈條', desc: '5016B · D4' },
+  { type: 'led_matrix_8x8', label: '8×8 LED 矩陣', desc: '5016B · D10~12' },
+  { type: 'oled_ssd1306', label: 'OLED 螢幕', desc: '5016B · I2C A4,A5' },
+  { type: 'hall_sensor', label: '霍爾感測器', desc: '5016B · A6' },
+  { type: 'light_bh1750', label: '光照度 GY-30', desc: '5016B · I2C A4,A5' },
+  { type: 'dht11', label: '溫濕度 DHT11', desc: '5016B · D5~' },
+  { type: 'joystick', label: '搖桿 KY-023', desc: '5016B · D7,A0,A1' },
 ];
 
 type Selection =
@@ -331,6 +343,18 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     if (type === 'resistor') base.resistance = 220;
     if (type === 'led') base.ledColor = 'red';
     if (type === 'button') base.pressed = false;
+    if (type === 'ultrasonic_hcsr04') base.distanceCm = 25;
+    if (type === 'hall_sensor') base.hallValue = 512;
+    if (type === 'light_bh1750') base.lux = 350;
+    if (type === 'dht11') {
+      base.temperature = 25;
+      base.humidity = 60;
+    }
+    if (type === 'joystick') {
+      base.joyX = 512;
+      base.joyY = 512;
+      base.pressed = false;
+    }
     onChangeCircuit((prev) => ({ ...prev, components: [...prev.components, base] }));
     setSelection({ kind: 'component', id: base.id });
   };
@@ -575,6 +599,12 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 ),
               }))
             }
+            onUpdateComponentProp={(compId, patch) =>
+              onChangeCircuit((prev) => ({
+                ...prev,
+                components: prev.components.map((c) => (c.id === compId ? { ...c, ...patch } : c)),
+              }))
+            }
             onRotateSelected={handleRotateSelected}
             onResetWireRoute={handleResetWireRoute}
             onDeleteSelected={handleDeleteSelected}
@@ -749,6 +779,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                       comp={comp}
                       isSelected={selection?.kind === 'component' && selection.id === comp.id}
                       solved={solved}
+                      board5016B={simulator.snapshot.board5016B}
+                      simActive={
+                        simulator.snapshot.phase === 'running' ||
+                        simulator.snapshot.phase === 'paused'
+                      }
                       pendingWireFrom={pendingWireFrom}
                       hoveredPin={hoveredPin}
                       onSelectAndStartDrag={handleSelectAndStartDrag}

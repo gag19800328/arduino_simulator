@@ -1,0 +1,55 @@
+/**
+ * Shared 8x8 MAX7219 icon bitmaps and options for FabLab-NKNU 5016B board.
+ * Bitmasks match B5016_ICONS in libraries/Board5016B/src/Board5016B.cpp.
+ */
+
+export type B5016IconKey =
+  | 'SMILE'
+  | 'HEART'
+  | 'SAD'
+  | 'CHECK'
+  | 'CROSS'
+  | 'UP'
+  | 'DOWN'
+  | 'LEFT'
+  | 'RIGHT'
+  | 'FULL';
+
+export const B5016_ICON_OPTIONS: [string, B5016IconKey][] = [
+  ['笑臉', 'SMILE'],
+  ['愛心', 'HEART'],
+  ['哭臉', 'SAD'],
+  ['打勾', 'CHECK'],
+  ['打叉', 'CROSS'],
+  ['上箭頭', 'UP'],
+  ['下箭頭', 'DOWN'],
+  ['左箭頭', 'LEFT'],
+  ['右箭頭', 'RIGHT'],
+  ['全亮', 'FULL'],
+];
+
+export const B5016_ICON_ENUM_MAP: Record<B5016IconKey, string> = {
+  SMILE: 'B5016_ICON_SMILE',
+  HEART: 'B5016_ICON_HEART',
+  SAD: 'B5016_ICON_SAD',
+  CHECK: 'B5016_ICON_CHECK',
+  CROSS: 'B5016_ICON_CROSS',
+  UP: 'B5016_ICON_UP',
+  DOWN: 'B5016_ICON_DOWN',
+  LEFT: 'B5016_ICON_LEFT',
+  RIGHT: 'B5016_ICON_RIGHT',
+  FULL: 'B5016_ICON_FULL',
+};
+
+export const B5016_ICON_BITMAPS: Record<B5016IconKey, number[]> = {
+  SMILE: [0x3c, 0x42, 0xa5, 0x81, 0xa5, 0x99, 0x42, 0x3c],
+  HEART: [0x00, 0x66, 0xff, 0xff, 0x7e, 0x3c, 0x18, 0x00],
+  SAD: [0x3c, 0x42, 0xa5, 0x81, 0x99, 0xa5, 0x42, 0x3c],
+  CHECK: [0x00, 0x01, 0x03, 0x86, 0xcc, 0x78, 0x30, 0x00],
+  CROSS: [0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81],
+  UP: [0x18, 0x3c, 0x7e, 0xdb, 0x18, 0x18, 0x18, 0x18],
+  DOWN: [0x18, 0x18, 0x18, 0x18, 0xdb, 0x7e, 0x3c, 0x18],
+  LEFT: [0x10, 0x30, 0x60, 0xff, 0xff, 0x60, 0x30, 0x10],
+  RIGHT: [0x08, 0x0c, 0x06, 0xff, 0xff, 0x06, 0x0c, 0x08],
+  FULL: [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+};

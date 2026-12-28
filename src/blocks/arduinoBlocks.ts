@@ -1,4 +1,5 @@
 import * as Blockly from 'blockly';
+import { registerBoard5016BBlocks } from './board5016BBlocks';
 import { FieldMultilineText } from './fieldMultilineText';
 import { applyTraditionalChineseMessages } from './scratchTheme';
 
@@ -41,6 +42,8 @@ export const ANALOG_PIN_OPTIONS: [string, string][] = [
   ['A3', 'A3'],
   ['A4', 'A4'],
   ['A5', 'A5'],
+  ['A6', 'A6'],
+  ['A7', 'A7'],
 ];
 
 export const BAUD_OPTIONS: [string, string][] = [
@@ -69,6 +72,8 @@ export function registerArduinoBlocks(): void {
   } catch {
     // Already registered
   }
+
+  registerBoard5016BBlocks();
 
   Blockly.defineBlocksWithJsonArray([
     // ===========================

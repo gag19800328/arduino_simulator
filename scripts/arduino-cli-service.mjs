@@ -376,6 +376,19 @@ export function createArduinoService({ projectRoot }) {
     return path.join(workRoot, 'build', fqbn.replace(/[^\w.-]+/g, '_'));
   }
 
+  function syncBundledLibraries() {
+    const srcLibsDir = path.join(projectRoot, 'libraries');
+    if (!fs.existsSync(srcLibsDir)) return null;
+    const dstLibsDir = path.join(workRoot, 'libraries');
+    try {
+      fs.mkdirSync(dstLibsDir, { recursive: true });
+      fs.cpSync(srcLibsDir, dstLibsDir, { recursive: true, force: true });
+      return dstLibsDir;
+    } catch {
+      return null;
+    }
+  }
+
   async function status() {
     const ver = await run(['version', '--format', 'json'], 15000);
     if (ver.code !== 0) {
@@ -466,6 +479,7 @@ export function createArduinoService({ projectRoot }) {
     }
 
     writeSketch(code);
+    const bundledLibsDir = syncBundledLibraries();
     const args = [
       'compile',
       '--fqbn',
@@ -475,6 +489,9 @@ export function createArduinoService({ projectRoot }) {
       '--warnings',
       'default',
     ];
+    if (bundledLibsDir && fs.existsSync(bundledLibsDir)) {
+      args.push('--libraries', bundledLibsDir);
+    }
     if (upload) args.push('--upload', '--port', port);
     args.push(sketchDir);
 

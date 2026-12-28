@@ -52,11 +52,19 @@ interface LedTopologyRef {
   cathodeNet: string;
 }
 
+interface AnalogSensorSourceRef {
+  compId: string;
+  net: string;
+  voltage: number;
+  label: string;
+}
+
 export interface CircuitTopology {
   nodeToNet: Map<string, string>;
   adj: Map<string, Array<{ to: string; r: number }>>;
   arduinoPins: ArduinoPinRef[];
   leds: LedTopologyRef[];
+  analogSources: AnalogSensorSourceRef[];
   allNodeKeys: string[];
 }
 
@@ -145,6 +153,8 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
       if (comp.pressed) {
         uf.union(nodeKey(comp.id, '1a'), nodeKey(comp.id, '2a'));
       }
+    } else if (comp.type === 'joystick' && comp.pressed) {
+      uf.union(nodeKey(comp.id, 'SW'), nodeKey(comp.id, 'GND'));
     }
   }
 
@@ -174,6 +184,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
 
   const arduinoPins: ArduinoPinRef[] = [];
   const leds: LedTopologyRef[] = [];
+  const analogSources: AnalogSensorSourceRef[] = [];
 
   for (const comp of circuit.components) {
     const spec = COMPONENT_SPECS[comp.type];
@@ -212,6 +223,38 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
           cathodeNet,
         });
       }
+    } else if (comp.type === 'hall_sensor') {
+      const net = nodeToNet.get(nodeKey(comp.id, 'AO'));
+      if (net) {
+        const raw = Math.max(0, Math.min(1023, comp.hallValue ?? 512));
+        analogSources.push({
+          compId: comp.id,
+          net,
+          voltage: (raw / 1023) * 5,
+          label: '霍爾 AO',
+        });
+      }
+    } else if (comp.type === 'joystick') {
+      const xNet = nodeToNet.get(nodeKey(comp.id, 'VRX'));
+      if (xNet) {
+        const rawX = Math.max(0, Math.min(1023, comp.joyX ?? 512));
+        analogSources.push({
+          compId: comp.id,
+          net: xNet,
+          voltage: (rawX / 1023) * 5,
+          label: '搖桿 VRX',
+        });
+      }
+      const yNet = nodeToNet.get(nodeKey(comp.id, 'VRY'));
+      if (yNet) {
+        const rawY = Math.max(0, Math.min(1023, comp.joyY ?? 512));
+        analogSources.push({
+          compId: comp.id,
+          net: yNet,
+          voltage: (rawY / 1023) * 5,
+          label: '搖桿 VRY',
+        });
+      }
     }
   }
 
@@ -220,6 +263,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
     adj,
     arduinoPins,
     leds,
+    analogSources,
     allNodeKeys,
   };
   topologyCache.set(circuit, topology);
@@ -387,6 +431,12 @@ export function solveCircuitFromTopology(
   }
   for (const net of weakPullups) {
     if (!voltage.has(net)) voltage.set(net, 5);
+  }
+  // Weak analog sensor voltage outputs (only apply when not driven by a strong source / GND)
+  for (const src of topology.analogSources) {
+    if (!strongVoltage.has(src.net)) {
+      voltage.set(src.net, src.voltage);
+    }
   }
 
   const allResNets = new Set<string>([...topology.adj.keys(), ...weakPullups]);

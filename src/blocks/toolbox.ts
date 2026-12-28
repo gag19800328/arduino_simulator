@@ -240,6 +240,69 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
     },
     {
       kind: 'category',
+      name: '5016B 教具板',
+      categorystyle: 'board5016b_category',
+      contents: [
+        {
+          kind: 'block',
+          type: 'b5016_motor_run',
+          inputs: { SPEED: numShadow(180) },
+        },
+        { kind: 'block', type: 'b5016_motor_stop' },
+        {
+          kind: 'block',
+          type: 'b5016_servo',
+          inputs: { ANGLE: numShadow(90) },
+        },
+        { kind: 'block', type: 'b5016_buzzer_state' },
+        {
+          kind: 'block',
+          type: 'b5016_buzzer_tone',
+          inputs: { FREQ: numShadow(523), DURATION: numShadow(300) },
+        },
+        {
+          kind: 'block',
+          type: 'b5016_strip_pixel',
+          inputs: {
+            INDEX: numShadow(1),
+            R: numShadow(255),
+            G: numShadow(0),
+            B: numShadow(0),
+          },
+        },
+        {
+          kind: 'block',
+          type: 'b5016_strip_fill',
+          inputs: {
+            R: numShadow(0),
+            G: numShadow(180),
+            B: numShadow(255),
+          },
+        },
+        { kind: 'block', type: 'b5016_strip_clear' },
+        { kind: 'block', type: 'b5016_matrix_icon' },
+        {
+          kind: 'block',
+          type: 'b5016_matrix_pixel',
+          inputs: { ROW: numShadow(0), COL: numShadow(0) },
+        },
+        { kind: 'block', type: 'b5016_matrix_clear' },
+        {
+          kind: 'block',
+          type: 'b5016_oled_print',
+          inputs: { TEXT: textShadow('5016B Ready') },
+        },
+        { kind: 'block', type: 'b5016_oled_clear' },
+        { kind: 'block', type: 'b5016_ultrasonic' },
+        { kind: 'block', type: 'b5016_dht_read' },
+        { kind: 'block', type: 'b5016_light_lux' },
+        { kind: 'block', type: 'b5016_hall_read' },
+        { kind: 'block', type: 'b5016_joystick_axis' },
+        { kind: 'block', type: 'b5016_joystick_pressed' },
+      ],
+    },
+    {
+      kind: 'category',
       name: '註解',
       categorystyle: 'comments_category',
       contents: [

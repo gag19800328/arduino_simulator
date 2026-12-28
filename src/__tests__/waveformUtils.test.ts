@@ -19,7 +19,7 @@ import {
   pickDefaultColor,
   zoomWaveformViewport,
 } from '../utils/waveformUtils';
-import type { SimSnapshot } from '../simulator/arduinoSimulator';
+import { createDefaultBoard5016BState, type SimSnapshot } from '../simulator/arduinoSimulator';
 
 function makeSnapshot(overrides: Partial<SimSnapshot> = {}): SimSnapshot {
   return {
@@ -39,6 +39,7 @@ function makeSnapshot(overrides: Partial<SimSnapshot> = {}): SimSnapshot {
     },
     servos: {},
     buzzer: null,
+    board5016B: createDefaultBoard5016BState(),
     serialLines: [],
     statusMessage: '',
     suggestedDelayMs: 0,

@@ -192,6 +192,7 @@ describe('generateArduinoCode', () => {
       '函式',
       'Arduino 基礎積木',
       '元件',
+      '5016B 教具板',
       '註解',
     ]);
     const arduinoBase = topCategories.find((c) => c.name === 'Arduino 基礎積木');

@@ -2003,6 +2003,37 @@ body,
   opacity: 1;
 }
 
+.circuit-sensor-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.circuit-sensor-slider input[type='range'] {
+  width: 72px;
+  accent-color: #10b981;
+  cursor: pointer;
+}
+
+@keyframes circuit-motor-spin-anim {
+  from {
+    transform: translate(55px, 57px) rotate(0deg);
+  }
+  to {
+    transform: translate(55px, 57px) rotate(360deg);
+  }
+}
+
+.circuit-motor-wheel-spin {
+  animation-name: circuit-motor-spin-anim;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
 .circuit-statusbar {
   height: 28px;
   background: #0f172a;

@@ -55,6 +55,28 @@ export interface SimSensorInputs {
   ultrasonicCm: number;
 }
 
+export interface SimBoard5016BState {
+  motorSpeed: number; // -255..255
+  servoAngle: number; // 0..180
+  buzzerOn: boolean;
+  buzzerFreq: number;
+  stripPixels: string[]; // 8 hex strings
+  matrixRows: number[]; // 8 row bitmasks (0..255)
+  oledLines: string[]; // 4 display rows
+}
+
+export function createDefaultBoard5016BState(): SimBoard5016BState {
+  return {
+    motorSpeed: 0,
+    servoAngle: 90,
+    buzzerOn: false,
+    buzzerFreq: 0,
+    stripPixels: Array.from({ length: 8 }, () => '#1e293b'),
+    matrixRows: [0, 0, 0, 0, 0, 0, 0, 0],
+    oledLines: ['', '', '', ''],
+  };
+}
+
 export interface SimSnapshot {
   phase: 'idle' | 'running' | 'paused' | 'finished';
   activeBlockId: string | null;
@@ -66,6 +88,7 @@ export interface SimSnapshot {
   pins: Record<string, SimPinState>;
   servos: Record<string, number>;
   buzzer: { pin: string; freq: number; active: boolean } | null;
+  board5016B: SimBoard5016BState;
   serialLines: SimSerialEntry[];
   statusMessage: string;
   suggestedDelayMs: number;
@@ -75,6 +98,14 @@ export interface SimSnapshot {
 export interface SimPinReadProvider {
   readDigital?: (pin: string, pins: Record<string, SimPinState>) => 0 | 1 | undefined;
   readAnalog?: (pin: string, pins: Record<string, SimPinState>) => number | undefined;
+  readUltrasonicCm?: () => number | undefined;
+  readHall?: () => number | undefined;
+  readLightLux?: () => number | undefined;
+  readTemperatureC?: () => number | undefined;
+  readHumidity?: () => number | undefined;
+  readJoystickX?: () => number | undefined;
+  readJoystickY?: () => number | undefined;
+  readJoystickPressed?: () => boolean | undefined;
 }
 
 interface ProcedureBlockLike extends Blockly.Block {
