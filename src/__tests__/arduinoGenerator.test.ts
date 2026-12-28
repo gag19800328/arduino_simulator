@@ -1,0 +1,147 @@
+import { describe, expect, it, beforeAll } from 'vitest';
+import * as Blockly from 'blockly';
+import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
+import { generateArduinoCode } from '../generator/arduinoGenerator';
+import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
+
+describe('generateArduinoCode', () => {
+  beforeAll(() => {
+    registerArduinoBlocks();
+  });
+
+  function transpileFromState(state: Record<string, unknown>) {
+    const ws = new Blockly.Workspace();
+    Blockly.serialization.workspaces.load(state, ws);
+    const result = generateArduinoCode(ws);
+    ws.dispose();
+    return result;
+  }
+
+  it('splits Scratch green-flag + forever into setup() and loop() with auto pinMode and Serial', () => {
+    const blink = SAMPLE_PROJECTS.find((p) => p.id === 'blink')!;
+    const result = transpileFromState(blink.state);
+
+    expect(result.code).toContain('Serial.begin(9600);');
+    expect(result.code).toContain('pinMode(LED_BUILTIN, OUTPUT);');
+    expect(result.code).toContain('Serial.println("Arduino LED 閃爍啟動！");');
+    expect(result.code).toContain('void setup() {');
+    expect(result.code).toContain('void loop() {');
+    expect(result.code).toContain('digitalWrite(LED_BUILTIN, HIGH);');
+    expect(result.code).toContain('delay(1000);');
+    expect(result.code).toContain('digitalWrite(LED_BUILTIN, LOW);');
+    expect(result.stats.usesSerial).toBe(true);
+    expect(result.diagnostics).toHaveLength(0);
+  });
+
+  it('respects explicit pinMode(INPUT_PULLUP) without duplicating auto pinMode(INPUT)', () => {
+    const button = SAMPLE_PROJECTS.find((p) => p.id === 'button-led')!;
+    const result = transpileFromState(button.state);
+
+    expect(result.code).toContain('pinMode(2, INPUT_PULLUP);');
+    expect(result.code).not.toContain('pinMode(2, INPUT);');
+    expect(result.code).toContain('pinMode(13, OUTPUT);');
+    expect(result.code).toContain('if ((digitalRead(2) == LOW)) {');
+    expect(result.code).toContain('delay(50);');
+  });
+
+  it('generates Servo #include, declaration, attach, and ultrasonic helper automatically', () => {
+    const state = {
+      variables: [{ name: '距離', id: 'v_dist' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'scratch_when_flag_clicked',
+            next: {
+              block: {
+                type: 'control_forever',
+                inputs: {
+                  BODY: {
+                    block: {
+                      type: 'variables_set',
+                      fields: { VAR: { id: 'v_dist' } },
+                      inputs: {
+                        VALUE: {
+                          block: {
+                            type: 'arduino_ultrasonic_read',
+                            fields: { TRIG: '9', ECHO: '10' },
+                          },
+                        },
+                      },
+                      next: {
+                        block: {
+                          type: 'arduino_servo_write',
+                          fields: { PIN: '6' },
+                          inputs: {
+                            ANGLE: { block: { type: 'op_number', fields: { NUM: 90 } } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+
+    expect(result.code).toContain('#include <Servo.h>');
+    expect(result.code).toContain('Servo servo_6;');
+    expect(result.code).toContain('servo_6.attach(6);');
+    expect(result.code).toContain('servo_6.write(90);');
+    expect(result.code).toContain('float readUltrasonicCm(int trigPin, int echoPin)');
+    expect(result.code).toContain('float var_');
+    expect(result.code).toContain('// 變數：距離');
+    expect(result.stats.usesServo).toBe(true);
+    expect(result.stats.usesUltrasonic).toBe(true);
+  });
+
+  it('uses distinct loop indices for nested repeat blocks and warns on detached blocks', () => {
+    const state = {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_loop',
+            next: {
+              block: {
+                type: 'control_repeat',
+                inputs: {
+                  TIMES: { block: { type: 'op_number', fields: { NUM: 3 } } },
+                  BODY: {
+                    block: {
+                      type: 'control_repeat',
+                      inputs: {
+                        TIMES: { block: { type: 'op_number', fields: { NUM: 4 } } },
+                        BODY: {
+                          block: {
+                            type: 'control_wait_ms',
+                            inputs: { MS: { block: { type: 'op_number', fields: { NUM: 100 } } } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          {
+            type: 'arduino_builtin_led',
+            fields: { STATE: 'HIGH' },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+
+    expect(result.code).toContain('for (int i = 0; i < 3; i++) {');
+    expect(result.code).toContain('for (int j = 0; j < 4; j++) {');
+    expect(result.diagnostics.some((d) => d.severity === 'warning')).toBe(true);
+  });
+});

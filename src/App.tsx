@@ -1,0 +1,309 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/BlocklyWorkspace';
+import { CodePanel } from './components/CodePanel';
+import { HeaderBar } from './components/HeaderBar';
+import { Sb3ImportModal } from './components/Sb3ImportModal';
+import { SAMPLE_PROJECTS } from './examples/sampleProjects';
+import type { TranspileResult } from './generator/arduinoGenerator';
+import {
+  convertSb3TargetToWorkspace,
+  listSb3Targets,
+  parseSb3File,
+} from './sb3/sb3Importer';
+import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
+
+const STORAGE_KEY_STATE = 'arduino_scratch_workspace_v1';
+const STORAGE_KEY_NAME = 'arduino_scratch_project_name_v1';
+
+interface PendingSb3Import {
+  fileName: string;
+  project: Sb3ProjectJson;
+  targets: Sb3TargetSummary[];
+}
+
+function loadInitialWorkspaceState(): Record<string, unknown> {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_STATE);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    // Ignore invalid localStorage payload
+  }
+  return SAMPLE_PROJECTS[0].state;
+}
+
+function loadInitialProjectName(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEY_NAME) || 'blink_sketch';
+  } catch {
+    return 'blink_sketch';
+  }
+}
+
+function triggerDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+const EMPTY_RESULT: TranspileResult = {
+  code: '// 正在初始化轉譯器...\n',
+  diagnostics: [],
+  stats: {
+    blockCount: 0,
+    variableCount: 0,
+    functionCount: 0,
+    usedPins: [],
+    usesSerial: false,
+    usesServo: false,
+    usesUltrasonic: false,
+  },
+};
+
+export const App: React.FC = () => {
+  const workspaceRef = useRef<BlocklyWorkspaceHandle | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [initialState] = useState<Record<string, unknown>>(loadInitialWorkspaceState);
+  const [projectName, setProjectName] = useState<string>(loadInitialProjectName);
+  const [transpileResult, setTranspileResult] = useState<TranspileResult>(EMPTY_RESULT);
+  const [extraNotes, setExtraNotes] = useState<string[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
+  const [leftPercent, setLeftPercent] = useState<number>(58);
+  const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_NAME, projectName);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [projectName]);
+
+  // Split pane resize pointer handlers
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(76, Math.max(34, rawPct));
+      setLeftPercent(clamped);
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingSplit(false);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDraggingSplit]);
+
+  const handleTranspile = useCallback(
+    (result: TranspileResult, serializedState: Record<string, unknown>) => {
+      setTranspileResult(result);
+      try {
+        localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(serializedState));
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [],
+  );
+
+  const handleSelectSample = (sampleId: string) => {
+    const sample = SAMPLE_PROJECTS.find((s) => s.id === sampleId);
+    if (!sample || !workspaceRef.current) return;
+    workspaceRef.current.loadState(sample.state);
+    setProjectName(sample.id.replace(/-/g, '_'));
+    setExtraNotes([`已載入範例：${sample.title} — ${sample.description}`]);
+    showToast(`已載入範例「${sample.title}」`);
+  };
+
+  const handleImportSb3File = async (file: File) => {
+    try {
+      const buffer = await file.arrayBuffer();
+      const project = await parseSb3File(buffer);
+      const targets = listSb3Targets(project);
+
+      if (targets.length === 0) {
+        showToast('此 .sb3 檔案中沒有可匯入的角色或舞台');
+        return;
+      }
+
+      if (targets.length === 1) {
+        applySb3TargetImport(file.name, project, 0);
+      } else {
+        setPendingSb3({ fileName: file.name, project, targets });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '解析 .sb3 檔案失敗';
+      showToast(message);
+    }
+  };
+
+  const applySb3TargetImport = (
+    fileName: string,
+    project: Sb3ProjectJson,
+    targetIndex: number,
+  ) => {
+    const imported = convertSb3TargetToWorkspace(project, targetIndex);
+    workspaceRef.current?.loadState(imported.workspaceState);
+    const baseName = fileName.replace(/\.sb3$/i, '') || 'scratch_import';
+    setProjectName(baseName);
+    setExtraNotes([
+      `已從 ${fileName} 匯入角色「${imported.targetName}」（共轉換 ${imported.convertedBlocks} 個積木）`,
+      ...imported.warnings,
+    ]);
+    setPendingSb3(null);
+    showToast(`已匯入 Scratch 3 角色「${imported.targetName}」並即時轉譯！`);
+  };
+
+  const handleOpenProjectFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        projectName?: string;
+        workspace?: Record<string, unknown>;
+        blocks?: unknown;
+      };
+      const workspaceState = parsed.workspace ?? (parsed.blocks ? parsed : null);
+      if (!workspaceState) {
+        throw new Error('無效的專案 JSON 格式');
+      }
+      workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
+      setProjectName(parsed.projectName || file.name.replace(/\.json$/i, ''));
+      setExtraNotes([`已開啟專案檔：${file.name}`]);
+      showToast(`已開啟專案「${file.name}」`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '讀取專案檔失敗';
+      showToast(message);
+    }
+  };
+
+  const handleSaveProject = () => {
+    const state = workspaceRef.current?.saveState() ?? {};
+    const payload = {
+      format: 'arduino-scratch-project',
+      version: 1,
+      projectName,
+      savedAt: new Date().toISOString(),
+      workspace: state,
+    };
+    const safeName =
+      projectName.trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, '_') || 'arduino_project';
+    triggerDownload(
+      `${safeName}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
+    showToast(`已儲存專案檔 ${safeName}.json`);
+  };
+
+  const handleDownloadIno = () => {
+    const safeName =
+      projectName.trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, '_') || 'arduino_sketch';
+    triggerDownload(
+      `${safeName}.ino`,
+      transpileResult.code,
+      'text/plain;charset=utf-8',
+    );
+    showToast(`已匯出 Arduino 程式碼 ${safeName}.ino`);
+  };
+
+  const handleClearWorkspace = () => {
+    workspaceRef.current?.clearAndReset();
+    setExtraNotes([]);
+    showToast('已清空工作區並恢復預設起點');
+  };
+
+  return (
+    <div className="app-shell">
+      <HeaderBar
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        onSelectSample={handleSelectSample}
+        onImportSb3File={handleImportSb3File}
+        onOpenProjectFile={handleOpenProjectFile}
+        onSaveProject={handleSaveProject}
+        onClearWorkspace={handleClearWorkspace}
+      />
+
+      <main className="main-split" ref={splitContainerRef}>
+        <section
+          className="workspace-pane"
+          style={{ width: `${leftPercent}%` }}
+          aria-label="Scratch 3 積木編輯區"
+        >
+          <BlocklyWorkspace
+            ref={workspaceRef}
+            initialState={initialState}
+            onTranspile={handleTranspile}
+          />
+        </section>
+
+        <div
+          className={`split-resizer ${isDraggingSplit ? 'dragging' : ''}`}
+          onMouseDown={() => setIsDraggingSplit(true)}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="調整左右欄寬度"
+        />
+
+        <CodePanel
+          projectName={projectName}
+          transpileResult={transpileResult}
+          extraNotes={extraNotes}
+          onDownloadIno={handleDownloadIno}
+        />
+      </main>
+
+      {pendingSb3 && (
+        <Sb3ImportModal
+          fileName={pendingSb3.fileName}
+          targets={pendingSb3.targets}
+          onConfirm={(targetIndex) =>
+            applySb3TargetImport(pendingSb3.fileName, pendingSb3.project, targetIndex)
+          }
+          onCancel={() => setPendingSb3(null)}
+        />
+      )}
+
+      {toast && (
+        <div className="toast-banner" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
