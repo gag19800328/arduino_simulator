@@ -387,7 +387,7 @@ export function registerArduinoBlocks(): void {
       ],
       inputsInline: true,
       output: 'Number',
-      style: 'sensors_blocks',
+      style: 'operators_blocks',
       tooltip: '將數值線性對應到另一個區間（Arduino map()）',
     },
     {
@@ -400,7 +400,7 @@ export function registerArduinoBlocks(): void {
       ],
       inputsInline: true,
       output: 'Number',
-      style: 'sensors_blocks',
+      style: 'operators_blocks',
       tooltip: '將數值限制在最小與最大值之間（Arduino constrain()）',
     },
 

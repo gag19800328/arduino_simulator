@@ -124,6 +124,26 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
         },
         {
           kind: 'block',
+          type: 'arduino_map',
+          inputs: {
+            VALUE: numShadow(512),
+            FROM_LOW: numShadow(0),
+            FROM_HIGH: numShadow(1023),
+            TO_LOW: numShadow(0),
+            TO_HIGH: numShadow(255),
+          },
+        },
+        {
+          kind: 'block',
+          type: 'arduino_constrain',
+          inputs: {
+            VALUE: numShadow(100),
+            MIN: numShadow(0),
+            MAX: numShadow(255),
+          },
+        },
+        {
+          kind: 'block',
           type: 'op_join',
           inputs: { A: textShadow('距離: '), B: textShadow('cm') },
         },
@@ -214,26 +234,6 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
           kind: 'block',
           type: 'arduino_ultrasonic_read',
           fields: { TRIG: '9', ECHO: '10' },
-        },
-        {
-          kind: 'block',
-          type: 'arduino_map',
-          inputs: {
-            VALUE: numShadow(512),
-            FROM_LOW: numShadow(0),
-            FROM_HIGH: numShadow(1023),
-            TO_LOW: numShadow(0),
-            TO_HIGH: numShadow(255),
-          },
-        },
-        {
-          kind: 'block',
-          type: 'arduino_constrain',
-          inputs: {
-            VALUE: numShadow(100),
-            MIN: numShadow(0),
-            MAX: numShadow(255),
-          },
         },
       ],
     },

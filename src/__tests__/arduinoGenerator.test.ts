@@ -194,5 +194,22 @@ describe('generateArduinoCode', () => {
     ]);
     const arduinoBase = topCategories.find((c) => c.name === 'Arduino 基礎積木');
     expect(arduinoBase?.contents?.map((c) => c.name)).toEqual(['腳位', '序列埠']);
+
+    const operatorsCat = topCategories.find((c) => c.name === '運算');
+    const sensorsCat = topCategories.find((c) => c.name === '元件');
+    const opTypes = (operatorsCat?.contents as Array<{ type?: string }> | undefined)?.map((b) => b.type) ?? [];
+    const sensorTypes = (sensorsCat?.contents as Array<{ type?: string }> | undefined)?.map((b) => b.type) ?? [];
+    expect(opTypes).toContain('arduino_map');
+    expect(opTypes).toContain('arduino_constrain');
+    expect(sensorTypes).not.toContain('arduino_map');
+    expect(sensorTypes).not.toContain('arduino_constrain');
+
+    // Verify map and constrain blocks use operators_blocks green style
+    const ws = new Blockly.Workspace();
+    const mapBlock = ws.newBlock('arduino_map');
+    const constrainBlock = ws.newBlock('arduino_constrain');
+    expect(mapBlock.getStyleName()).toBe('operators_blocks');
+    expect(constrainBlock.getStyleName()).toBe('operators_blocks');
+    ws.dispose();
   });
 });
