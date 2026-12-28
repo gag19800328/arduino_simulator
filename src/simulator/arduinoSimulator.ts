@@ -1,201 +1,33 @@
-import * as Blockly from 'blockly';
-import type {
-  DeclaredVariableInfo,
-  TranspileResult,
-  VarCType,
-} from '../generator/arduinoGenerator';
+import type { VarCType } from '../generator/arduinoGenerator';
+import {
+  extractSimProgram,
+  type SimBlockNode,
+  type SimPinReadProvider,
+  type SimPinState,
+  type SimProgram,
+  type SimSensorInputs,
+  type SimSerialEntry,
+  type SimSnapshot,
+  type SimValue,
+  type SimVariableState,
+} from './simTypes';
 
-export type SimValue = number | string | boolean;
-
-export interface SimBlockNode {
-  id: string;
-  type: string;
-  enabled: boolean;
-  fields: Record<string, string | number | boolean>;
-  inputs: Record<string, SimBlockNode | null>;
-  next: SimBlockNode | null;
-  procedureName?: string;
-  paramIds?: string[];
-}
-
-export interface SimProgram {
-  setupChains: Array<{ hatId: string; first: SimBlockNode | null }>;
-  loopChains: Array<{ hatId: string; first: SimBlockNode | null }>;
-  procedures: Record<string, SimBlockNode>;
-  variables: DeclaredVariableInfo[];
-  blockLineMap: Record<string, number[]>;
-}
-
-export interface SimVariableState {
-  id: string;
-  name: string;
-  cName: string;
-  cType: VarCType;
-  value: SimValue;
-  prevValue: SimValue | null;
-  changedAtStep: number;
-}
-
-export interface SimPinState {
-  pin: string;
-  mode: string;
-  value: number;
-}
-
-export interface SimSerialEntry {
-  id: number;
-  ts: number;
-  text: string;
-  complete: boolean;
-}
-
-export interface SimSensorInputs {
-  digital: Record<string, number>;
-  analog: Record<string, number>;
-  ultrasonicCm: number;
-}
-
-export interface SimSnapshot {
-  phase: 'idle' | 'running' | 'paused' | 'finished';
-  activeBlockId: string | null;
-  activeLines: number[];
-  stepCount: number;
-  loopIteration: number;
-  virtualMillis: number;
-  variables: Record<string, SimVariableState>;
-  pins: Record<string, SimPinState>;
-  servos: Record<string, number>;
-  buzzer: { pin: string; freq: number; active: boolean } | null;
-  serialLines: SimSerialEntry[];
-  statusMessage: string;
-  suggestedDelayMs: number;
-}
-
-interface ProcedureBlockLike extends Blockly.Block {
-  getProcedureCall?: () => string;
-}
+export {
+  extractSimProgram,
+  type SimBlockNode,
+  type SimPinReadProvider,
+  type SimPinState,
+  type SimProgram,
+  type SimSensorInputs,
+  type SimSerialEntry,
+  type SimSnapshot,
+  type SimValue,
+  type SimVariableState,
+};
 
 const MAX_CALL_DEPTH = 32;
 const MAX_SERIAL_LINES = 500;
-
-function snapshotBlock(block: Blockly.Block | null): SimBlockNode | null {
-  if (!block) return null;
-
-  const fields: Record<string, string | number | boolean> = {};
-  for (const input of block.inputList) {
-    for (const field of input.fieldRow) {
-      if (field.name) {
-        const val = field.getValue();
-        if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-          fields[field.name] = val;
-        } else if (val !== null && val !== undefined) {
-          fields[field.name] = String(val);
-        }
-      }
-    }
-  }
-
-  const inputs: Record<string, SimBlockNode | null> = {};
-  for (const input of block.inputList) {
-    if (input.name && input.connection) {
-      inputs[input.name] = snapshotBlock(input.connection.targetBlock());
-    }
-  }
-
-  const procLike = block as ProcedureBlockLike;
-  const procedureName =
-    block.type === 'procedures_callnoreturn' || block.type === 'procedures_callreturn'
-      ? procLike.getProcedureCall?.() ?? String(block.getFieldValue('NAME') ?? '')
-      : block.type === 'procedures_defnoreturn' || block.type === 'procedures_defreturn'
-        ? String(block.getFieldValue('NAME') ?? '')
-        : undefined;
-
-  const paramIds =
-    block.type === 'procedures_defnoreturn' || block.type === 'procedures_defreturn'
-      ? block.getVarModels().map((m) => m.getId())
-      : undefined;
-
-  return {
-    id: block.id,
-    type: block.type,
-    enabled: block.isEnabled(),
-    fields,
-    inputs,
-    next: snapshotBlock(block.getNextBlock()),
-    procedureName,
-    paramIds,
-  };
-}
-
-/**
- * Captures an immutable execution AST from a Blockly workspace and its transpile metadata.
- */
-export function extractSimProgram(
-  workspace: Blockly.Workspace,
-  transpile: TranspileResult,
-): SimProgram {
-  const topBlocks = workspace.getTopBlocks(true);
-  const setupChains: Array<{ hatId: string; first: SimBlockNode | null }> = [];
-  const loopChains: Array<{ hatId: string; first: SimBlockNode | null }> = [];
-  const procedures: Record<string, SimBlockNode> = {};
-
-  for (const top of topBlocks) {
-    if (!top.isEnabled()) continue;
-
-    if (top.type === 'procedures_defnoreturn' || top.type === 'procedures_defreturn') {
-      const node = snapshotBlock(top);
-      if (node && node.procedureName) {
-        procedures[node.procedureName] = node;
-      }
-    } else if (top.type === 'arduino_setup') {
-      setupChains.push({
-        hatId: top.id,
-        first: snapshotBlock(top.getNextBlock()),
-      });
-    } else if (top.type === 'arduino_loop') {
-      loopChains.push({
-        hatId: top.id,
-        first: snapshotBlock(top.getNextBlock()),
-      });
-    } else if (top.type === 'scratch_when_flag_clicked') {
-      // Match arduinoGenerator split: statements before top-level control_forever -> setup(),
-      // statements inside control_forever -> loop().
-      const fullFirst = snapshotBlock(top.getNextBlock());
-      let setupHead: SimBlockNode | null = null;
-      let setupTail: SimBlockNode | null = null;
-      let curr = fullFirst;
-
-      while (curr) {
-        if (curr.type === 'control_forever' && curr.enabled) {
-          loopChains.push({
-            hatId: curr.id,
-            first: curr.inputs.BODY ?? null,
-          });
-          break;
-        }
-        const clone: SimBlockNode = { ...curr, next: null };
-        if (!setupHead) {
-          setupHead = clone;
-          setupTail = clone;
-        } else if (setupTail) {
-          setupTail.next = clone;
-          setupTail = clone;
-        }
-        curr = curr.next;
-      }
-
-      setupChains.push({ hatId: top.id, first: setupHead });
-    }
-  }
-
-  return {
-    setupChains,
-    loopChains,
-    procedures,
-    variables: transpile.variables,
-    blockLineMap: transpile.blockLineMap,
-  };
-}
+const MAX_SYNC_FUNC_STEPS = 2000;
 
 function initialValueForType(cType: VarCType): SimValue {
   if (cType === 'String') return '';
@@ -224,12 +56,7 @@ function toBoolean(val: SimValue): boolean {
   return trimmed !== '' && trimmed !== '0' && trimmed !== 'false';
 }
 
-export interface SimPinReadProvider {
-  readDigital?: (pin: string, pins: Record<string, SimPinState>) => 0 | 1 | undefined;
-  readAnalog?: (pin: string, pins: Record<string, SimPinState>) => number | undefined;
-}
-
-interface ExecControl {
+export interface ExecControl {
   breakLoop: boolean;
   stopProgram: boolean;
   returnFlag?: boolean;
@@ -260,6 +87,7 @@ export class ArduinoSimulator {
   private callDepth = 0;
   private sensors: SimSensorInputs;
   private pinReadProvider?: SimPinReadProvider;
+  private haltedReason: string | null = null;
 
   constructor(
     program: SimProgram,
@@ -331,6 +159,7 @@ export class ArduinoSimulator {
     this.statusMessage = '模擬器已重置';
     this.suggestedDelayMs = 0;
     this.callDepth = 0;
+    this.haltedReason = null;
     this.initVariables();
     return this.getSnapshot();
   }
@@ -351,8 +180,12 @@ export class ArduinoSimulator {
     }
 
     this.suggestedDelayMs = 0;
+    this.haltedReason = null;
     const res = this.generator.next();
-    if (res.done) {
+    if (this.haltedReason) {
+      this.phase = 'paused';
+      this.statusMessage = this.haltedReason;
+    } else if (res.done) {
       this.phase = 'finished';
       this.activeBlockId = null;
       this.statusMessage = '程式執行完畢';
@@ -392,6 +225,7 @@ export class ArduinoSimulator {
       serialLines: this.serialLines.map((l) => ({ ...l })),
       statusMessage: this.statusMessage,
       suggestedDelayMs: this.suggestedDelayMs,
+      haltedReason: this.haltedReason,
     };
   }
 
@@ -636,12 +470,17 @@ export class ArduinoSimulator {
         this.callDepth++;
         this.localScopes.push(scope);
         try {
-          // Execute function body synchronously for pure return expressions
+          // Execute function body synchronously when called inside nested expressions/conditions
           const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
           const gen = this.execChain(def.inputs.STACK ?? null, ctrl);
           let guard = 0;
-          while (!gen.next().done && guard++ < 500) {
-            // drain
+          while (!gen.next().done) {
+            guard++;
+            if (guard >= MAX_SYNC_FUNC_STEPS) {
+              this.haltedReason = `函式「${name}」執行超過 ${MAX_SYNC_FUNC_STEPS} 步（可能發生無窮迴圈），已自動暫停模擬。`;
+              this.statusMessage = this.haltedReason;
+              return 0;
+            }
           }
           if (ctrl.returnFlag) {
             return ctrl.returnValue ?? 0;
@@ -656,6 +495,57 @@ export class ArduinoSimulator {
       default:
         return 0;
     }
+  }
+
+  /**
+   * Step-aware expression evaluator that allows stepping INSIDE value-returning procedures
+   * with synchronized Scratch + C highlights.
+   */
+  private *evalExprStepwise(
+    node: SimBlockNode | null,
+    ctrl: ExecControl,
+  ): Generator<void, SimValue, void> {
+    if (!node || !node.enabled) return 0;
+
+    if (node.type === 'procedures_callreturn') {
+      const name = node.procedureName ?? '';
+      const def = this.program.procedures[name];
+      if (!def || this.callDepth >= MAX_CALL_DEPTH) {
+        if (this.callDepth >= MAX_CALL_DEPTH) {
+          this.haltedReason = `函式「${name}」遞迴超過上限 ${MAX_CALL_DEPTH} 層，已自動暫停模擬。`;
+          this.statusMessage = this.haltedReason;
+        }
+        return 0;
+      }
+
+      const scope: Record<string, SimValue> = {};
+      const paramIds = def.paramIds ?? [];
+      for (let i = 0; i < paramIds.length; i++) {
+        scope[paramIds[i]] = yield* this.evalExprStepwise(node.inputs[`ARG${i}`] ?? null, ctrl);
+      }
+
+      this.markStep(node.id, `進入函式 ${name}()`);
+      yield;
+
+      this.callDepth++;
+      this.localScopes.push(scope);
+      try {
+        const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
+        yield* this.execChain(def.inputs.STACK ?? null, innerCtrl);
+        if (innerCtrl.stopProgram) {
+          ctrl.stopProgram = true;
+        }
+        if (innerCtrl.returnFlag) {
+          return innerCtrl.returnValue ?? 0;
+        }
+        return yield* this.evalExprStepwise(def.inputs.RETURN ?? null, ctrl);
+      } finally {
+        this.localScopes.pop();
+        this.callDepth--;
+      }
+    }
+
+    return this.evalExpr(node);
   }
 
   private markStep(blockId: string, message: string, delayMs = 0): void {
@@ -858,7 +748,10 @@ export class ArduinoSimulator {
 
       case 'arduino_analog_write': {
         const pin = String(node.fields.PIN ?? '9');
-        const val = Math.max(0, Math.min(255, Math.round(toNumber(this.evalExpr(node.inputs.VALUE ?? null)))));
+        const val = Math.max(
+          0,
+          Math.min(255, Math.round(toNumber(yield* this.evalExprStepwise(node.inputs.VALUE ?? null, ctrl)))),
+        );
         this.pins[pin] = { pin, mode: 'PWM', value: val };
         this.markStep(node.id, `PWM 腳位 ${pin} → ${val}`);
         yield;
@@ -903,7 +796,7 @@ export class ArduinoSimulator {
       }
 
       case 'serial_println': {
-        const text = String(this.evalExpr(node.inputs.TEXT ?? null));
+        const text = String(yield* this.evalExprStepwise(node.inputs.TEXT ?? null, ctrl));
         this.appendSerial(text, true);
         this.markStep(node.id, `序列埠印出：${text}`);
         yield;
@@ -911,7 +804,7 @@ export class ArduinoSimulator {
       }
 
       case 'serial_print': {
-        const text = String(this.evalExpr(node.inputs.TEXT ?? null));
+        const text = String(yield* this.evalExprStepwise(node.inputs.TEXT ?? null, ctrl));
         this.appendSerial(text, false);
         this.markStep(node.id, `序列埠印出：${text}`);
         yield;
@@ -921,7 +814,7 @@ export class ArduinoSimulator {
       case 'local_var_declare': {
         const varId = String(node.fields.VAR ?? '');
         const declType = (String(node.fields.TYPE ?? 'int') as VarCType) || 'int';
-        const rawVal = this.evalExpr(node.inputs.VALUE ?? null);
+        const rawVal = yield* this.evalExprStepwise(node.inputs.VALUE ?? null, ctrl);
         const val = coerceForType(rawVal, declType);
         if (this.localScopes.length === 0) {
           this.localScopes.push({});
@@ -934,7 +827,7 @@ export class ArduinoSimulator {
 
       case 'variables_set': {
         const varId = String(node.fields.VAR ?? '');
-        const val = this.evalExpr(node.inputs.VALUE ?? null);
+        const val = yield* this.evalExprStepwise(node.inputs.VALUE ?? null, ctrl);
         this.stepCount++;
         this.setVarValue(varId, val);
         const vInfo = this.variables[varId];
@@ -950,7 +843,7 @@ export class ArduinoSimulator {
 
       case 'math_change': {
         const varId = String(node.fields.VAR ?? '');
-        const delta = toNumber(this.evalExpr(node.inputs.DELTA ?? null));
+        const delta = toNumber(yield* this.evalExprStepwise(node.inputs.DELTA ?? null, ctrl));
         const current = toNumber(this.getVarValue(varId));
         this.stepCount++;
         this.setVarValue(varId, current + delta);

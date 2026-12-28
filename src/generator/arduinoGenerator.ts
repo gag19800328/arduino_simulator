@@ -5,14 +5,13 @@ import {
   indentBlock,
   sanitizeCIdentifier,
 } from './cFormatter';
+import {
+  analyzeVariableScopes,
+  type DiagnosticSeverity,
+  type TranspileDiagnostic,
+} from './scopeAnalyzer';
 
-export type DiagnosticSeverity = 'info' | 'warning';
-
-export interface TranspileDiagnostic {
-  severity: DiagnosticSeverity;
-  message: string;
-  blockId?: string;
-}
+export type { DiagnosticSeverity, TranspileDiagnostic };
 
 export interface PinUsage {
   pin: string;
@@ -34,6 +33,7 @@ export interface TranspileResult {
   blockLineMap: Record<string, number[]>;
   variables: DeclaredVariableInfo[];
   diagnostics: TranspileDiagnostic[];
+  errorBlockIds: string[];
   stats: {
     blockCount: number;
     variableCount: number;
@@ -741,20 +741,17 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   });
   const funcNameMap = buildUniqueIdentifierMap(procEntries, 'fn');
 
-  // Identify procedure parameter variable IDs and function-local variable IDs
-  const procParamIds = new Set<string>();
-  const procLocalVarIds = new Set<string>();
-  for (const proc of procBlocks) {
-    for (const id of getProcedureParamIds(proc)) {
-      procParamIds.add(id);
-    }
-    for (const desc of proc.getDescendants(false)) {
-      if (desc.type === 'local_var_declare') {
-        const varId = String(desc.getFieldValue('VAR') ?? '');
-        if (varId) procLocalVarIds.add(varId);
-      }
-    }
-  }
+  // Analyze variable scopes across procedures, setup(), and loop() (BUG-06)
+  const scopeAnalysis = analyzeVariableScopes(workspace, topBlocks, allBlocks, procBlocks);
+  const {
+    procBlockSet,
+    procParamIds,
+    procLocalVarIds,
+    topLevelLocalDeclaredIds,
+    usedOutsideProcVarIds,
+    scopeDiagnostics,
+    errorBlockIds,
+  } = scopeAnalysis;
 
   // Build deterministic C identifiers for all workspace variables
   const varNameById = buildUniqueIdentifierMap(
@@ -781,16 +778,8 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     declaredLocalVarIds: new Set<string>(),
     funcNameMap,
     funcReturnTypes: new Map<string, VarCType>(),
-    diagnostics: [],
+    diagnostics: [...scopeDiagnostics],
   };
-
-  // Collect blocks inside procedures so global type inference only inspects top-level usage
-  const procBlockSet = new Set<Blockly.Block>();
-  for (const proc of procBlocks) {
-    for (const d of proc.getDescendants(false)) {
-      procBlockSet.add(d);
-    }
-  }
 
   // Pre-infer return types for procedures_defreturn using their local params and local_var_declare types
   for (const proc of procBlocks) {
@@ -975,23 +964,6 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   }
 
   // 3. Collect global variables (exclude variables that are ONLY used as procedure params or locals)
-  const usedOutsideProcVarIds = new Set<string>();
-  const topLevelLocalDeclaredIds = new Set<string>();
-  for (const block of allBlocks) {
-    if (procBlockSet.has(block)) continue;
-    if (block.type === 'local_var_declare') {
-      const varId = String(block.getFieldValue('VAR') ?? '');
-      if (varId) topLevelLocalDeclaredIds.add(varId);
-    } else if (
-      block.type === 'variables_get' ||
-      block.type === 'variables_set' ||
-      block.type === 'math_change'
-    ) {
-      const varId = String(block.getFieldValue('VAR') ?? '');
-      if (varId) usedOutsideProcVarIds.add(varId);
-    }
-  }
-
   const usedGlobalVarIds = new Set<string>();
   for (const block of allBlocks) {
     if (
@@ -1121,6 +1093,7 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     blockLineMap,
     variables: declaredVariables,
     diagnostics: ctx.diagnostics,
+    errorBlockIds,
     stats: {
       blockCount: allBlocks.length,
       variableCount: globalVarDecls.length,

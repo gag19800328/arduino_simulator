@@ -70,12 +70,15 @@ export const WIRE_COLOR_PRESETS = [
   { name: '白', hex: '#e2e8f0' },
 ] as const;
 
-export const LED_COLOR_MAP: Record<LedColorName, { name: string; off: string; on: string; glow: string }> = {
-  red: { name: '紅光', off: '#7f1d1d', on: '#ff3b3b', glow: 'rgba(255, 59, 59, 0.85)' },
-  green: { name: '綠光', off: '#14532d', on: '#22ff66', glow: 'rgba(34, 255, 102, 0.85)' },
-  yellow: { name: '黃光', off: '#713f12', on: '#fde047', glow: 'rgba(253, 224, 71, 0.85)' },
-  blue: { name: '藍光', off: '#1e3a8a', on: '#38bdf8', glow: 'rgba(56, 189, 248, 0.88)' },
-  white: { name: '白光', off: '#475569', on: '#f8fafc', glow: 'rgba(248, 250, 252, 0.9)' },
+export const LED_COLOR_MAP: Record<
+  LedColorName,
+  { name: string; off: string; on: string; glow: string; vf: number }
+> = {
+  red: { name: '紅光', off: '#7f1d1d', on: '#ff3b3b', glow: 'rgba(255, 59, 59, 0.85)', vf: 1.8 },
+  green: { name: '綠光', off: '#14532d', on: '#22ff66', glow: 'rgba(34, 255, 102, 0.85)', vf: 2.1 },
+  yellow: { name: '黃光', off: '#713f12', on: '#fde047', glow: 'rgba(253, 224, 71, 0.85)', vf: 2.0 },
+  blue: { name: '藍光', off: '#1e3a8a', on: '#38bdf8', glow: 'rgba(56, 189, 248, 0.88)', vf: 3.0 },
+  white: { name: '白光', off: '#475569', on: '#f8fafc', glow: 'rgba(248, 250, 252, 0.9)', vf: 3.2 },
 };
 
 export const RESISTOR_PRESETS = [220, 330, 1000, 4700, 10000] as const;

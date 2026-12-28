@@ -1,0 +1,144 @@
+import {
+  COMPONENT_SPECS,
+  LED_COLOR_MAP,
+  type CircuitComponent,
+  type CircuitComponentType,
+  type CircuitState,
+  type CircuitWire,
+  type LedColorName,
+} from './circuitTypes';
+
+export type CircuitValidationResult =
+  | { ok: true; state: CircuitState }
+  | { ok: false; error: string };
+
+const VALID_ROTATIONS = new Set([0, 90, 180, 270]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Strictly validates an untrusted circuit payload (from .json project file or localStorage)
+ * before allowing it into React state or the circuit solver (BUG-05).
+ */
+export function validateCircuitState(raw: unknown): CircuitValidationResult {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: '無效的電路資料格式：必須為物件' };
+  }
+  if (!Array.isArray(raw.components) || !Array.isArray(raw.wires)) {
+    return { ok: false, error: '無效的電路資料格式：缺少 components 或 wires 陣列' };
+  }
+
+  const components: CircuitComponent[] = [];
+  const compById = new Map<string, CircuitComponent>();
+
+  for (let i = 0; i < raw.components.length; i++) {
+    const item = raw.components[i];
+    if (!isPlainObject(item)) {
+      return { ok: false, error: `電路元件 #${i + 1} 格式錯誤` };
+    }
+    const id = item.id;
+    if (typeof id !== 'string' || !id.trim()) {
+      return { ok: false, error: `電路元件 #${i + 1} 缺少有效 id` };
+    }
+    if (compById.has(id)) {
+      return { ok: false, error: `電路包含重複的元件 id：${id}` };
+    }
+    const type = item.type;
+    if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(COMPONENT_SPECS, type)) {
+      return { ok: false, error: `電路包含未知元件類型：${String(type)}` };
+    }
+    if (typeof item.x !== 'number' || !Number.isFinite(item.x) || typeof item.y !== 'number' || !Number.isFinite(item.y)) {
+      return { ok: false, error: `電路元件「${id}」座標無效` };
+    }
+    if (item.rotation !== undefined && (typeof item.rotation !== 'number' || !VALID_ROTATIONS.has(item.rotation))) {
+      return { ok: false, error: `電路元件「${id}」旋轉角度無效` };
+    }
+    if (item.resistance !== undefined && (typeof item.resistance !== 'number' || !Number.isFinite(item.resistance) || item.resistance <= 0)) {
+      return { ok: false, error: `電阻元件「${id}」電阻值無效` };
+    }
+    if (
+      item.ledColor !== undefined &&
+      (typeof item.ledColor !== 'string' || !Object.prototype.hasOwnProperty.call(LED_COLOR_MAP, item.ledColor))
+    ) {
+      return { ok: false, error: `LED 元件「${id}」顏色無效：${String(item.ledColor)}` };
+    }
+    if (item.pressed !== undefined && typeof item.pressed !== 'boolean') {
+      return { ok: false, error: `按鈕元件「${id}」狀態無效` };
+    }
+    if (item.label !== undefined && typeof item.label !== 'string') {
+      return { ok: false, error: `電路元件「${id}」標籤格式無效` };
+    }
+
+    const sanitized: CircuitComponent = {
+      id,
+      type: type as CircuitComponentType,
+      x: item.x,
+      y: item.y,
+      ...(item.rotation !== undefined ? { rotation: item.rotation as 0 | 90 | 180 | 270 } : {}),
+      ...(item.resistance !== undefined ? { resistance: item.resistance } : {}),
+      ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
+      ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),
+      ...(item.label !== undefined ? { label: item.label } : {}),
+    };
+    components.push(sanitized);
+    compById.set(id, sanitized);
+  }
+
+  const wires: CircuitWire[] = [];
+  const wireIds = new Set<string>();
+
+  for (let i = 0; i < raw.wires.length; i++) {
+    const item = raw.wires[i];
+    if (!isPlainObject(item)) {
+      return { ok: false, error: `接線 #${i + 1} 格式錯誤` };
+    }
+    const id = item.id;
+    if (typeof id !== 'string' || !id.trim()) {
+      return { ok: false, error: `接線 #${i + 1} 缺少有效 id` };
+    }
+    if (wireIds.has(id)) {
+      return { ok: false, error: `電路包含重複的接線 id：${id}` };
+    }
+    if (!isPlainObject(item.from) || !isPlainObject(item.to)) {
+      return { ok: false, error: `接線「${id}」缺少端點資訊` };
+    }
+    const fromCompId = item.from.componentId;
+    const fromPinId = item.from.pinId;
+    const toCompId = item.to.componentId;
+    const toPinId = item.to.pinId;
+    if (
+      typeof fromCompId !== 'string' ||
+      typeof fromPinId !== 'string' ||
+      typeof toCompId !== 'string' ||
+      typeof toPinId !== 'string'
+    ) {
+      return { ok: false, error: `接線「${id}」端點型別無效` };
+    }
+
+    const fromComp = compById.get(fromCompId);
+    const toComp = compById.get(toCompId);
+    if (!fromComp || !toComp) {
+      return { ok: false, error: `接線「${id}」參照了不存在的元件` };
+    }
+    const fromHasPin = COMPONENT_SPECS[fromComp.type].pins.some((p) => p.id === fromPinId);
+    const toHasPin = COMPONENT_SPECS[toComp.type].pins.some((p) => p.id === toPinId);
+    if (!fromHasPin || !toHasPin) {
+      return { ok: false, error: `接線「${id}」參照了不存在的腳位` };
+    }
+    if (typeof item.color !== 'string' || !item.color.trim()) {
+      return { ok: false, error: `接線「${id}」缺少顏色` };
+    }
+
+    wireIds.add(id);
+    wires.push({
+      id,
+      from: { componentId: fromCompId, pinId: fromPinId },
+      to: { componentId: toCompId, pinId: toPinId },
+      color: item.color,
+    });
+  }
+
+  return { ok: true, state: { components, wires } };
+}

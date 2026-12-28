@@ -2,6 +2,7 @@ import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerat
 import type { SimSnapshot } from '../simulator/arduinoSimulator';
 
 export type WaveformChannelKind = 'digital' | 'analog' | 'variable';
+export type WaveformAxisMode = 'step' | 'time';
 
 export interface WaveformChannel {
   id: string; // e.g. 'pin:LED_BUILTIN', 'pin:9', 'var:var_brightness'
@@ -149,4 +150,47 @@ export function computeNumericRange(
     min: min >= 0 && min - pad < 0 ? 0 : Math.floor((min - pad) * 10) / 10,
     max: Math.ceil((max + pad) * 10) / 10,
   };
+}
+
+/**
+ * Computes canvas X coordinates for each waveform sample under either
+ * equal-spaced Step mode or proportional virtualMillis Time mode (Improvement #5).
+ */
+export function computeSampleXPositions(
+  samples: WaveformSample[],
+  axisMode: WaveformAxisMode,
+  padLeft: number,
+  plotW: number,
+): number[] {
+  const count = samples.length;
+  if (count === 0) return [];
+  if (count === 1) return [padLeft + plotW];
+
+  if (axisMode === 'time') {
+    const tMin = samples[0].millis;
+    const tMax = samples[count - 1].millis;
+    const span = tMax - tMin;
+    if (span > 0) {
+      return samples.map((s) => padLeft + ((s.millis - tMin) / span) * plotW);
+    }
+  }
+
+  return samples.map((_, idx) => padLeft + (idx / (count - 1)) * plotW);
+}
+
+/**
+ * Finds the index of the sample whose rendered X coordinate is closest to targetX.
+ */
+export function findNearestSampleIndex(xPositions: number[], targetX: number): number {
+  if (xPositions.length === 0) return -1;
+  let bestIdx = 0;
+  let bestDist = Math.abs(xPositions[0] - targetX);
+  for (let i = 1; i < xPositions.length; i++) {
+    const d = Math.abs(xPositions[i] - targetX);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }

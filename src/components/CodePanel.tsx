@@ -56,6 +56,18 @@ export const CodePanel: React.FC<CodePanelProps> = ({
     () => new Set(simulator.snapshot.activeLines),
     [simulator.snapshot.activeLines],
   );
+  const diagErrorLineMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const d of transpileResult.diagnostics) {
+      if (d.severity === 'error' && d.blockId) {
+        const lines = transpileResult.blockLineMap[d.blockId] ?? [];
+        for (const ln of lines) {
+          if (!map.has(ln)) map.set(ln, d.message);
+        }
+      }
+    }
+    return map;
+  }, [transpileResult.diagnostics, transpileResult.blockLineMap]);
   const firstActiveLine = simulator.snapshot.activeLines[0] ?? null;
 
   // Auto-scroll highlighted C line into view when stepping or running
@@ -235,7 +247,8 @@ export const CodePanel: React.FC<CodePanelProps> = ({
           <tbody>
             {highlightedLines.map((html, idx) => {
               const lineNum = idx + 1;
-              const errorMessage = build.errorLines.get(lineNum);
+              const errorMessage =
+                build.errorLines.get(lineNum) ?? diagErrorLineMap.get(lineNum);
               const isSimActive = activeLineSet.has(lineNum);
               const rowClass = [
                 isSimActive ? 'code-line-sim-active' : '',
@@ -273,7 +286,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         <div className="diagnostics-panel" role="status">
           {diagnostics.map((item, idx) => (
             <div key={`diag-${idx}`} className={`diagnostic-item ${item.severity}`}>
-              {item.severity === 'warning' ? (
+              {item.severity === 'error' || item.severity === 'warning' ? (
                 <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
               ) : (
                 <Info size={14} style={{ flexShrink: 0, marginTop: 2 }} />

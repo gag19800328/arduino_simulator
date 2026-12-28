@@ -652,4 +652,53 @@ describe('generateArduinoCode', () => {
     expect(result.code).toContain('float SUM2(float y, float x) {');
     expect(result.code).toContain('y = 0;');
   });
+
+  it('BUG-06: flags error diagnostic and errorBlockIds when setup local variable is referenced in loop()', () => {
+    const state = {
+      variables: [{ name: 'counter', id: 'v_counter' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'scratch_when_flag_clicked',
+            next: {
+              block: {
+                id: 'decl_counter',
+                type: 'local_var_declare',
+                fields: { TYPE: 'int', VAR: { id: 'v_counter' } },
+                inputs: { VALUE: { block: { type: 'op_number', fields: { NUM: 0 } } } },
+                next: {
+                  block: {
+                    type: 'control_forever',
+                    inputs: {
+                      BODY: {
+                        block: {
+                          id: 'print_counter',
+                          type: 'serial_println',
+                          inputs: {
+                            TEXT: {
+                              block: {
+                                id: 'get_counter',
+                                type: 'variables_get',
+                                fields: { VAR: { id: 'v_counter' } },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(true);
+    expect(result.errorBlockIds).toContain('decl_counter');
+    expect(result.errorBlockIds).toContain('get_counter');
+  });
 });

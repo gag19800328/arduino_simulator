@@ -1,12 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/BlocklyWorkspace';
-import { CircuitWindow } from './components/CircuitWindow';
 import { CodePanel } from './components/CodePanel';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HeaderBar } from './components/HeaderBar';
 import { Sb3ImportModal } from './components/Sb3ImportModal';
-import { WaveformWindow } from './components/WaveformWindow';
 import { CIRCUIT_PRESETS } from './circuit/circuitPresets';
 import type { CircuitState } from './circuit/circuitTypes';
+import { validateCircuitState } from './circuit/circuitValidator';
+
+const LazyCircuitWindow = React.lazy(() =>
+  import('./components/CircuitWindow').then((m) => ({ default: m.CircuitWindow })),
+);
+const LazyWaveformWindow = React.lazy(() =>
+  import('./components/WaveformWindow').then((m) => ({ default: m.WaveformWindow })),
+);
 import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
@@ -36,13 +43,13 @@ function loadInitialCircuitState(): CircuitState {
   try {
     const saved = localStorage.getItem(STORAGE_KEY_CIRCUIT);
     if (saved) {
-      const parsed = JSON.parse(saved) as Partial<CircuitState>;
-      if (parsed && Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
-        return {
-          components: parsed.components,
-          wires: parsed.wires,
-        };
+      const parsed = JSON.parse(saved);
+      const checked = validateCircuitState(parsed);
+      if (checked.ok) {
+        return checked.state;
       }
+      // Clear corrupted auto-saved circuit so next boot starts cleanly (BUG-05)
+      localStorage.removeItem(STORAGE_KEY_CIRCUIT);
     }
   } catch {
     // Ignore invalid localStorage payload
@@ -96,6 +103,7 @@ const EMPTY_RESULT: TranspileResult = {
   blockLineMap: {},
   variables: [],
   diagnostics: [],
+  errorBlockIds: [],
   stats: {
     blockCount: 0,
     variableCount: 0,
@@ -137,6 +145,7 @@ export const App: React.FC = () => {
   const simulator = useArduinoSimulator(
     extractSimProgram,
     transpileResult.variables,
+    circuitState,
     circuitStateRef,
   );
   const stopSimRef = useRef(simulator.stop);
@@ -277,12 +286,21 @@ export const App: React.FC = () => {
       if (!workspaceState || typeof workspaceState !== 'object') {
         throw new Error('無效的專案 JSON 格式');
       }
+
+      // 1. 先完整驗證電路資料（若專案有附帶），失敗時不動目前工作區與電路（BUG-05）
+      let validatedCircuit: CircuitState | null = null;
+      if (parsed.circuit !== undefined) {
+        const checked = validateCircuitState(parsed.circuit);
+        if (!checked.ok) {
+          throw new Error(checked.error);
+        }
+        validatedCircuit = checked.state;
+      }
+
+      // 2. 電路驗證通過後才安全載入積木工作區（內建暫存 Workspace 驗證與回復）
       workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
-      if (parsed.circuit && Array.isArray(parsed.circuit.components) && Array.isArray(parsed.circuit.wires)) {
-        setCircuitState({
-          components: parsed.circuit.components,
-          wires: parsed.circuit.wires,
-        });
+      if (validatedCircuit) {
+        setCircuitState(validatedCircuit);
       }
       setProjectName(parsed.projectName || file.name.replace(/\.json$/i, ''));
       setExtraNotes([`已開啟專案檔：${file.name}`]);
@@ -357,6 +375,8 @@ export const App: React.FC = () => {
             initialState={initialState}
             onTranspile={handleTranspile}
             simulator={simulator}
+            diagnostics={transpileResult.diagnostics}
+            errorBlockIds={transpileResult.errorBlockIds}
           />
         </section>
 
@@ -388,21 +408,42 @@ export const App: React.FC = () => {
         />
       )}
 
-      <WaveformWindow
-        open={waveformOpen}
-        onClose={() => setWaveformOpen(false)}
-        simulator={simulator}
-        usedPins={transpileResult.stats.usedPins}
-        variables={transpileResult.variables}
-      />
+      {waveformOpen && (
+        <ErrorBoundary
+          title="波形視窗"
+          onReset={() => setWaveformOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <LazyWaveformWindow
+              open={waveformOpen}
+              onClose={() => setWaveformOpen(false)}
+              simulator={simulator}
+              usedPins={transpileResult.stats.usedPins}
+              variables={transpileResult.variables}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
-      <CircuitWindow
-        open={circuitOpen}
-        onClose={() => setCircuitOpen(false)}
-        circuit={circuitState}
-        onChangeCircuit={setCircuitState}
-        simulator={simulator}
-      />
+      {circuitOpen && (
+        <ErrorBoundary
+          title="電路模擬視窗"
+          onReset={() => {
+            setCircuitState(cloneCircuitState(CIRCUIT_PRESETS[0].state));
+          }}
+        >
+          <Suspense fallback={null}>
+            <LazyCircuitWindow
+              open={circuitOpen}
+              onClose={() => setCircuitOpen(false)}
+              circuit={circuitState}
+              onChangeCircuit={setCircuitState}
+              simulator={simulator}
+              solved={simulator.solvedCircuit}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {toast && (
         <div className="toast-banner" role="status">

@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { DeclaredVariableInfo } from '../generator/arduinoGenerator';
-import { solveCircuit } from '../circuit/circuitSolver';
+import {
+  buildCircuitTopology,
+  solveCircuitFromTopology,
+  type CircuitSolveResult,
+} from '../circuit/circuitSolver';
 import type { CircuitState } from '../circuit/circuitTypes';
 import {
   ArduinoSimulator,
@@ -40,6 +44,7 @@ const EMPTY_SNAPSHOT: SimSnapshot = {
 export function useArduinoSimulator(
   extractProgram: () => SimProgram | null,
   availableVariables: DeclaredVariableInfo[],
+  circuitState?: CircuitState,
   circuitStateRef?: MutableRefObject<CircuitState>,
 ) {
   const simRef = useRef<ArduinoSimulator | null>(null);
@@ -79,11 +84,13 @@ export function useArduinoSimulator(
     const provider: SimPinReadProvider | undefined = circuitStateRef
       ? {
           readDigital(pin, pins) {
-            const solved = solveCircuit(circuitStateRef.current, pins, true);
+            const topo = buildCircuitTopology(circuitStateRef.current);
+            const solved = solveCircuitFromTopology(topo, pins, true);
             return solved.digitalInputs[pin];
           },
           readAnalog(pin, pins) {
-            const solved = solveCircuit(circuitStateRef.current, pins, true);
+            const topo = buildCircuitTopology(circuitStateRef.current);
+            const solved = solveCircuitFromTopology(topo, pins, true);
             return solved.analogInputs[pin];
           },
         }
@@ -127,7 +134,7 @@ export function useArduinoSimulator(
         if (!runningRef.current || !simRef.current) return;
         const nextSnap = simRef.current.step();
         recordSample(nextSnap);
-        if (nextSnap.phase === 'finished') {
+        if (nextSnap.haltedReason || nextSnap.phase === 'finished') {
           runningRef.current = false;
           clearTimer();
           setSnapshot(nextSnap);
@@ -149,7 +156,7 @@ export function useArduinoSimulator(
     runningRef.current = true;
     const firstSnap = sim.step();
     recordSample(firstSnap);
-    if (firstSnap.phase === 'finished') {
+    if (firstSnap.haltedReason || firstSnap.phase === 'finished') {
       runningRef.current = false;
       setSnapshot(firstSnap);
       return;
@@ -174,10 +181,10 @@ export function useArduinoSimulator(
     if (!sim) return;
     const nextSnap = sim.step();
     recordSample(nextSnap);
-    if (nextSnap.phase !== 'finished') {
-      setSnapshot(sim.setPhase('paused'));
-    } else {
+    if (nextSnap.haltedReason || nextSnap.phase === 'finished') {
       setSnapshot(nextSnap);
+    } else {
+      setSnapshot(sim.setPhase('paused'));
     }
   }, [clearTimer, ensureSimulator, recordSample]);
 
@@ -232,11 +239,30 @@ export function useArduinoSimulator(
     simRef.current?.setUltrasonicInput(cm);
   }, []);
 
+  // Shared memoized circuit solution using WeakMap-cached topology (Improvement #3)
+  const solvedCircuit: CircuitSolveResult = useMemo(() => {
+    if (!circuitState) {
+      return {
+        leds: {},
+        boardLedLit: false,
+        boardLedBrightness: 0,
+        digitalInputs: {},
+        analogInputs: {},
+        netVoltages: {},
+        warnings: [],
+      };
+    }
+    const topo = buildCircuitTopology(circuitState);
+    const active = snapshot.phase === 'running' || snapshot.phase === 'paused';
+    return solveCircuitFromTopology(topo, snapshot.pins, active);
+  }, [circuitState, snapshot.pins, snapshot.phase]);
+
   // Clean up timer on unmount
   useEffect(() => clearTimer, [clearTimer]);
 
   return {
     snapshot,
+    solvedCircuit,
     waveformSamples,
     clearWaveform,
     speed,

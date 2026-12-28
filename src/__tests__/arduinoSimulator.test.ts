@@ -241,10 +241,18 @@ describe('ArduinoSimulator', () => {
     };
 
     const { sim } = createSimFromState(state);
-    const s1 = sim.step();
-    expect(s1.variables.v_res1.value).toBe(0);
-    const s2 = sim.step();
-    expect(s2.variables.v_res2.value).toBe(12);
+    let snap = sim.getSnapshot();
+    // Step into clampZero(-5) -> sets v_res1 = 0
+    for (let i = 0; i < 6 && snap.variables.v_res1.changedAtStep === 0; i++) {
+      snap = sim.step();
+    }
+    expect(snap.variables.v_res1.value).toBe(0);
+
+    // Step into clampZero(12) -> sets v_res2 = 12
+    for (let i = 0; i < 6 && snap.variables.v_res2.changedAtStep === 0; i++) {
+      snap = sim.step();
+    }
+    expect(snap.variables.v_res2.value).toBe(12);
   });
 
   it('scopes function-local variables independently from global variables in simulator', () => {
@@ -333,9 +341,70 @@ describe('ArduinoSimulator', () => {
     };
 
     const { sim } = createSimFromState(state);
-    const s1 = sim.step();
-    expect(s1.variables.g_out.cType).toBe('float');
-    expect(s1.variables.g_out.value).toBe(3.5);
+    let snap = sim.getSnapshot();
+    // Step into calcAvg(3, 4): call -> local_var_declare -> variables_set -> assign g_out = 3.5
+    for (let i = 0; i < 6 && snap.variables.g_out.changedAtStep === 0; i++) {
+      snap = sim.step();
+    }
+    expect(snap.variables.g_out.cType).toBe('float');
+    expect(snap.variables.g_out.value).toBe(3.5);
+  });
+
+  it('Improvement #4: halts and sets haltedReason when a nested function call loops past step guard', () => {
+    const state = {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'spinForever' },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'control_forever',
+                  inputs: {
+                    BODY: {
+                      block: { type: 'control_wait_ms', inputs: { MS: { block: { type: 'op_number', fields: { NUM: 1 } } } } },
+                    },
+                  },
+                },
+              },
+              RETURN: { block: { type: 'op_number', fields: { NUM: 1 } } },
+            },
+          },
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'control_if',
+                inputs: {
+                  CONDITION: {
+                    block: {
+                      type: 'op_compare',
+                      fields: { OP: '==' },
+                      inputs: {
+                        A: {
+                          block: {
+                            type: 'procedures_callreturn',
+                            extraState: { name: 'spinForever', params: [] },
+                          },
+                        },
+                        B: { block: { type: 'op_number', fields: { NUM: 1 } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const { sim } = createSimFromState(state);
+    const snap = sim.step();
+    expect(snap.phase).toBe('paused');
+    expect(snap.haltedReason).toContain('spinForever');
   });
 
   it('exits void function early on procedures_ifreturn_void without affecting caller', () => {

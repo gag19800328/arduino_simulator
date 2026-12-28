@@ -15,7 +15,11 @@ import {
 import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
 import { scratchZelosTheme } from '../blocks/scratchTheme';
 import { ARDUINO_TOOLBOX } from '../blocks/toolbox';
-import { generateArduinoCode, type TranspileResult } from '../generator/arduinoGenerator';
+import {
+  generateArduinoCode,
+  type TranspileDiagnostic,
+  type TranspileResult,
+} from '../generator/arduinoGenerator';
 import { extractSimProgram, type SimProgram } from '../simulator/arduinoSimulator';
 import type { SimSpeed, useArduinoSimulator } from '../hooks/useArduinoSimulator';
 
@@ -32,6 +36,8 @@ interface BlocklyWorkspaceProps {
   initialState: Record<string, unknown>;
   onTranspile: (result: TranspileResult, serializedState: Record<string, unknown>) => void;
   simulator: SimulatorState;
+  diagnostics?: TranspileDiagnostic[];
+  errorBlockIds?: string[];
 }
 
 function appendNumberShadow(blockEl: Element, inputName: string, defaultNum: number): void {
@@ -153,10 +159,11 @@ function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
 export const BlocklyWorkspace = React.forwardRef<
   BlocklyWorkspaceHandle,
   BlocklyWorkspaceProps
->(({ initialState, onTranspile, simulator }, ref) => {
+>(({ initialState, onTranspile, simulator, diagnostics = [], errorBlockIds = [] }, ref) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const prevHighlightedIdRef = useRef<string | null>(null);
+  const prevErrorIdsRef = useRef<string[]>([]);
   const onTranspileRef = useRef(onTranspile);
   onTranspileRef.current = onTranspile;
 
@@ -324,6 +331,38 @@ export const BlocklyWorkspace = React.forwardRef<
 
     prevHighlightedIdRef.current = nextId;
   }, [simulator.snapshot.activeBlockId, simulator.snapshot.stepCount]);
+
+  // Highlight blocks with scope/compilation error diagnostics (BUG-06)
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+
+    for (const prevId of prevErrorIdsRef.current) {
+      const b = ws.getBlockById(prevId);
+      b?.getSvgRoot()?.classList.remove('diag-error-block');
+      b?.setWarningText(null, 'scope_error');
+    }
+
+    const msgByBlock = new Map<string, string>();
+    for (const d of diagnostics) {
+      if (d.severity === 'error' && d.blockId && !msgByBlock.has(d.blockId)) {
+        msgByBlock.set(d.blockId, d.message);
+      }
+    }
+
+    const nextIds = Array.from(new Set([...errorBlockIds, ...msgByBlock.keys()]));
+    for (const id of nextIds) {
+      const b = ws.getBlockById(id);
+      if (!b) continue;
+      b.getSvgRoot()?.classList.add('diag-error-block');
+      const msg = msgByBlock.get(id);
+      if (msg) {
+        b.setWarningText(msg, 'scope_error');
+      }
+    }
+
+    prevErrorIdsRef.current = nextIds;
+  }, [diagnostics, errorBlockIds]);
 
   const handleUndo = () => workspaceRef.current?.undo(false);
   const handleRedo = () => workspaceRef.current?.undo(true);
