@@ -436,4 +436,91 @@ describe('generateArduinoCode', () => {
     expect(result.code).toContain('if ((x < 0)) {\n    return 0;\n  }');
     expect(result.code).toContain('return (x + y);');
   });
+
+  it('declares function-local variables inside procedures without polluting global variables', () => {
+    const state = {
+      variables: [
+        { name: 'a', id: 'p_a' },
+        { name: 'b', id: 'p_b' },
+        { name: 'avg', id: 'l_avg' },
+        { name: 'result', id: 'g_result' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'calcAvg' },
+            extraState: {
+              params: [
+                { name: 'a', id: 'p_a' },
+                { name: 'b', id: 'p_b' },
+              ],
+            },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'local_var_declare',
+                  fields: { TYPE: 'float', VAR: { id: 'l_avg' } },
+                  inputs: {
+                    VALUE: {
+                      block: {
+                        type: 'op_arithmetic',
+                        fields: { OP: '/' },
+                        inputs: {
+                          A: {
+                            block: {
+                              type: 'op_arithmetic',
+                              fields: { OP: '+' },
+                              inputs: {
+                                A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_a' } } } },
+                                B: { block: { type: 'variables_get', fields: { VAR: { id: 'p_b' } } } },
+                              },
+                            },
+                          },
+                          B: { block: { type: 'op_number', fields: { NUM: 2 } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              RETURN: { block: { type: 'variables_get', fields: { VAR: { id: 'l_avg' } } } },
+            },
+          },
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'variables_set',
+                fields: { VAR: { id: 'g_result' } },
+                inputs: {
+                  VALUE: {
+                    block: {
+                      type: 'procedures_callreturn',
+                      extraState: { name: 'calcAvg', params: ['a', 'b'] },
+                      inputs: {
+                        ARG0: { block: { type: 'op_number', fields: { NUM: 3 } } },
+                        ARG1: { block: { type: 'op_number', fields: { NUM: 4 } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.code).toContain('float calcAvg(float a, float b) {');
+    expect(result.code).toContain('float avg = ((float)((a + b)) / (2));');
+    expect(result.code).toContain('return avg;');
+    // Local-only variable `avg` must NOT appear in the global variable section
+    const globalsSection = result.code.split('// 自訂函式')[0];
+    expect(globalsSection).toContain('float result = 0.0;');
+    expect(globalsSection).not.toContain('avg');
+    expect(result.variables.map((v) => v.name)).toEqual(['result']);
+  });
 });

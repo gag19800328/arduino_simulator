@@ -62,7 +62,10 @@ interface GeneratorContext {
   currentReturnType: VarCType;
   varNameById: Map<string, string>;
   varTypeById: Map<string, VarCType>;
+  localVarTypes: Map<string, VarCType>;
+  declaredLocalVarIds: Set<string>;
   funcNameMap: Map<string, string>;
+  funcReturnTypes: Map<string, VarCType>;
   diagnostics: TranspileDiagnostic[];
 }
 
@@ -128,7 +131,12 @@ function inferExprType(block: Blockly.Block | null, ctx: GeneratorContext): VarC
     }
     case 'variables_get': {
       const varId = block.getFieldValue('VAR');
-      return ctx.varTypeById.get(varId) ?? 'int';
+      return ctx.localVarTypes.get(varId) ?? ctx.varTypeById.get(varId) ?? 'int';
+    }
+    case 'procedures_callreturn': {
+      const callBlock = block as ProcedureBlockLike;
+      const rawName = callBlock.getProcedureCall?.() ?? String(block.getFieldValue('NAME') ?? '');
+      return ctx.funcReturnTypes.get(rawName) ?? 'int';
     }
     default:
       return 'int';
@@ -560,15 +568,36 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       return `Serial.print(${text});`;
     }
 
+    case 'local_var_declare': {
+      const varId = String(block.getFieldValue('VAR') ?? '');
+      const varName = getVarCName(ctx, varId);
+      const declaredType = (String(block.getFieldValue('TYPE') ?? 'int') as VarCType) || 'int';
+      const valBlock = block.getInputTargetBlock('VALUE');
+      const fallback = declaredType === 'String' ? '""' : declaredType === 'float' ? '0.0' : '0';
+      const value = generateValue(valBlock, ctx, fallback);
+      ctx.localVarTypes.set(varId, declaredType);
+
+      if (ctx.declaredLocalVarIds.has(varId)) {
+        // 同一函式內重複宣告同名區域變數時改為賦值，避免 C++ 重複宣告編譯錯誤
+        return `${varName} = ${value};`;
+      }
+      ctx.declaredLocalVarIds.add(varId);
+      const rawModel = ctx.workspace.getVariableMap().getVariableById(varId);
+      const note = rawModel && rawModel.name !== varName ? ` // 區域變數：${rawModel.name}` : '';
+      return `${declaredType} ${varName} = ${value};${note}`;
+    }
+
     case 'variables_set': {
       const varId = String(block.getFieldValue('VAR') ?? '');
       const varName = getVarCName(ctx, varId);
       const valBlock = block.getInputTargetBlock('VALUE');
       const value = generateValue(valBlock, ctx, '0');
-      ctx.varTypeById.set(
-        varId,
-        upgradeVarType(ctx.varTypeById.get(varId), inferExprType(valBlock, ctx)),
-      );
+      if (!ctx.localVarTypes.has(varId)) {
+        ctx.varTypeById.set(
+          varId,
+          upgradeVarType(ctx.varTypeById.get(varId), inferExprType(valBlock, ctx)),
+        );
+      }
       return `${varName} = ${value};`;
     }
 
@@ -577,10 +606,12 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       const varName = getVarCName(ctx, varId);
       const deltaBlock = block.getInputTargetBlock('DELTA');
       const delta = generateValue(deltaBlock, ctx, '1');
-      ctx.varTypeById.set(
-        varId,
-        upgradeVarType(ctx.varTypeById.get(varId), inferExprType(deltaBlock, ctx)),
-      );
+      if (!ctx.localVarTypes.has(varId)) {
+        ctx.varTypeById.set(
+          varId,
+          upgradeVarType(ctx.varTypeById.get(varId), inferExprType(deltaBlock, ctx)),
+        );
+      }
       return `${varName} += ${delta};`;
     }
 
@@ -695,11 +726,18 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   });
   const funcNameMap = buildUniqueIdentifierMap(procEntries, 'fn');
 
-  // Identify procedure parameter variable IDs (so local params aren't duplicated as globals)
+  // Identify procedure parameter variable IDs and function-local variable IDs
   const procParamIds = new Set<string>();
+  const procLocalVarIds = new Set<string>();
   for (const proc of procBlocks) {
     for (const id of getProcedureParamIds(proc)) {
       procParamIds.add(id);
+    }
+    for (const desc of proc.getDescendants(false)) {
+      if (desc.type === 'local_var_declare') {
+        const varId = String(desc.getFieldValue('VAR') ?? '');
+        if (varId) procLocalVarIds.add(varId);
+      }
     }
   }
 
@@ -724,14 +762,37 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     currentReturnType: 'int',
     varNameById,
     varTypeById: new Map<string, VarCType>(),
+    localVarTypes: new Map<string, VarCType>(),
+    declaredLocalVarIds: new Set<string>(),
     funcNameMap,
+    funcReturnTypes: new Map<string, VarCType>(),
     diagnostics: [],
   };
 
-  // Pre-seed procedure parameters as float so return type inference (e.g. x + y) matches float params
+  // Pre-seed procedure parameters as float and pre-infer return types for procedures_defreturn
   for (const paramId of procParamIds) {
     ctx.varTypeById.set(paramId, 'float');
   }
+  for (const proc of procBlocks) {
+    if (proc.type === 'procedures_defreturn' && proc.isEnabled()) {
+      const rawName = String(proc.getFieldValue('NAME') ?? 'myBlock');
+      ctx.localVarTypes = new Map<string, VarCType>();
+      for (const paramId of getProcedureParamIds(proc)) {
+        ctx.localVarTypes.set(paramId, 'float');
+      }
+      for (const desc of proc.getDescendants(false)) {
+        if (desc.type === 'local_var_declare' && desc.isEnabled()) {
+          const varId = String(desc.getFieldValue('VAR') ?? '');
+          const declType = (String(desc.getFieldValue('TYPE') ?? 'int') as VarCType) || 'int';
+          if (varId && !ctx.localVarTypes.has(varId)) {
+            ctx.localVarTypes.set(varId, declType);
+          }
+        }
+      }
+      ctx.funcReturnTypes.set(rawName, inferExprType(proc.getInputTargetBlock('RETURN'), ctx));
+    }
+  }
+  ctx.localVarTypes = new Map<string, VarCType>();
 
   // Pre-scan variable types from assignments (two passes for var-to-var propagation)
   for (let pass = 0; pass < 2; pass++) {
@@ -764,6 +825,23 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
         ? paramModels.map((m) => `float ${getVarCName(ctx, m.getId())}`)
         : getProcedureParamNames(proc).map((name) => `float ${sanitizeCIdentifier(name, 'arg')}`);
 
+    ctx.localVarTypes = new Map<string, VarCType>();
+    ctx.declaredLocalVarIds = new Set<string>();
+    for (const paramId of getProcedureParamIds(proc)) {
+      ctx.localVarTypes.set(paramId, 'float');
+      ctx.declaredLocalVarIds.add(paramId);
+    }
+    // Pre-scan local_var_declare inside this procedure so return type inference knows local types
+    for (const desc of proc.getDescendants(false)) {
+      if (desc.type === 'local_var_declare' && desc.isEnabled()) {
+        const varId = String(desc.getFieldValue('VAR') ?? '');
+        const declType = (String(desc.getFieldValue('TYPE') ?? 'int') as VarCType) || 'int';
+        if (varId && !ctx.localVarTypes.has(varId)) {
+          ctx.localVarTypes.set(varId, declType);
+        }
+      }
+    }
+
     if (proc.type === 'procedures_defreturn') {
       const returnBlock = proc.getInputTargetBlock('RETURN');
       const retType = inferExprType(returnBlock, ctx);
@@ -794,6 +872,9 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     }
   }
 
+  ctx.localVarTypes = new Map<string, VarCType>();
+  ctx.declaredLocalVarIds = new Set<string>();
+
   const setupHatIds: string[] = [];
   const loopHatIds: string[] = [];
 
@@ -805,12 +886,16 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       setupHatIds.push(top.id);
       ctx.currentSection = 'setup';
       ctx.cLoopDepth = 0;
+      ctx.localVarTypes = new Map<string, VarCType>();
+      ctx.declaredLocalVarIds = new Set<string>();
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) setupChunks.push(body);
     } else if (top.type === 'arduino_loop') {
       loopHatIds.push(top.id);
       ctx.currentSection = 'loop';
       ctx.cLoopDepth = 0;
+      ctx.localVarTypes = new Map<string, VarCType>();
+      ctx.declaredLocalVarIds = new Set<string>();
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) loopChunks.push(body);
     } else if (top.type === 'scratch_when_flag_clicked') {
@@ -823,12 +908,16 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
 
       ctx.currentSection = 'setup';
       ctx.cLoopDepth = 0;
+      ctx.localVarTypes = new Map<string, VarCType>();
+      ctx.declaredLocalVarIds = new Set<string>();
       while (current) {
         if (current.type === 'control_forever' && current.isEnabled()) {
           foundForever = true;
           loopHatIds.push(current.id);
           ctx.currentSection = 'loop';
           ctx.cLoopDepth = 0;
+          ctx.localVarTypes = new Map<string, VarCType>();
+          ctx.declaredLocalVarIds = new Set<string>();
           const foreverBody = generateStatementChain(current.getInputTargetBlock('BODY'), ctx);
           if (foreverBody) loopChunks.push(foreverBody);
           break;
@@ -864,7 +953,30 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     });
   }
 
-  // 3. Collect global variables (used or defined, excluding procedure-only params)
+  // 3. Collect global variables (excluding procedure-only params and local-only variables)
+  const usedOutsideProcVarIds = new Set<string>();
+  const procBlockSet = new Set<Blockly.Block>();
+  for (const proc of procBlocks) {
+    for (const d of proc.getDescendants(false)) {
+      procBlockSet.add(d);
+    }
+  }
+  const topLevelLocalDeclaredIds = new Set<string>();
+  for (const block of allBlocks) {
+    if (procBlockSet.has(block)) continue;
+    if (block.type === 'local_var_declare') {
+      const varId = String(block.getFieldValue('VAR') ?? '');
+      if (varId) topLevelLocalDeclaredIds.add(varId);
+    } else if (
+      block.type === 'variables_get' ||
+      block.type === 'variables_set' ||
+      block.type === 'math_change'
+    ) {
+      const varId = String(block.getFieldValue('VAR') ?? '');
+      if (varId) usedOutsideProcVarIds.add(varId);
+    }
+  }
+
   const usedGlobalVarIds = new Set<string>();
   for (const block of allBlocks) {
     if (
@@ -873,7 +985,10 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       block.type === 'math_change'
     ) {
       const varId = String(block.getFieldValue('VAR') ?? '');
-      if (varId && !procParamIds.has(varId)) {
+      const isLocalOnly =
+        (procLocalVarIds.has(varId) && !usedOutsideProcVarIds.has(varId)) ||
+        topLevelLocalDeclaredIds.has(varId);
+      if (varId && !procParamIds.has(varId) && !isLocalOnly) {
         usedGlobalVarIds.add(varId);
       }
     }
@@ -882,16 +997,19 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
   const globalVarDecls: string[] = [];
   const declaredVariables: DeclaredVariableInfo[] = [];
   for (const v of allVars) {
-    if (procParamIds.has(v.getId())) continue;
-    // Emit declared variables if used (or all non-param variables so beginners see them immediately)
-    const cName = getVarCName(ctx, v.getId());
-    const cType = ctx.varTypeById.get(v.getId()) ?? 'int';
+    const id = v.getId();
+    if (procParamIds.has(id)) continue;
+    if (procLocalVarIds.has(id) && !usedOutsideProcVarIds.has(id)) continue;
+    if (topLevelLocalDeclaredIds.has(id)) continue;
+    // Emit declared variables if used (or all non-local variables so beginners see them immediately)
+    const cName = getVarCName(ctx, id);
+    const cType = ctx.varTypeById.get(id) ?? 'int';
     const initVal = cType === 'String' ? '""' : cType === 'float' ? '0.0' : '0';
     const note = cName !== v.name ? ` // 變數：${v.name}` : '';
-    if (usedGlobalVarIds.has(v.getId()) || allVars.length <= 16) {
+    if (usedGlobalVarIds.has(id) || allVars.length <= 16) {
       globalVarDecls.push(`${cType} ${cName} = ${initVal};${note}`);
       declaredVariables.push({
-        id: v.getId(),
+        id,
         name: v.name,
         cName,
         cType,

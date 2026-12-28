@@ -80,22 +80,69 @@ function buildVariableFlyout(ws: Blockly.WorkspaceSvg): Element[] {
 
 function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
   const items = Blockly.Procedures.flyoutCategory(ws);
+  const result: Element[] = [];
+  let insertedLocalSection = false;
+
+  const appendLocalVarItems = () => {
+    if (insertedLocalSection) return;
+    insertedLocalSection = true;
+
+    const btn = Blockly.utils.xml.createElement('button');
+    btn.setAttribute('text', '建立區域變數...');
+    btn.setAttribute('callbackKey', 'CREATE_LOCAL_VARIABLE');
+    result.push(btn);
+
+    const localBlock = Blockly.utils.xml.createElement('block');
+    localBlock.setAttribute('type', 'local_var_declare');
+    localBlock.setAttribute('gap', '12');
+    const vars = ws.getVariableMap().getAllVariables();
+    if (vars.length > 0) {
+      const latest = vars[vars.length - 1];
+      const varField = Blockly.utils.xml.createElement('field');
+      varField.setAttribute('name', 'VAR');
+      varField.setAttribute('id', latest.getId());
+      varField.textContent = latest.name;
+      localBlock.appendChild(varField);
+    }
+    appendNumberShadow(localBlock, 'VALUE', 0);
+    result.push(localBlock);
+
+    // 同步提供一個變數取值積木，方便直接在「函式」分類內拖進「回傳」或運算槽
+    if (vars.length > 0) {
+      const latest = vars[vars.length - 1];
+      const getBlock = Blockly.utils.xml.createElement('block');
+      getBlock.setAttribute('type', 'variables_get');
+      getBlock.setAttribute('gap', '16');
+      const getField = Blockly.utils.xml.createElement('field');
+      getField.setAttribute('name', 'VAR');
+      getField.setAttribute('id', latest.getId());
+      getField.textContent = latest.name;
+      getBlock.appendChild(getField);
+      result.push(getBlock);
+    }
+  };
+
   for (const el of items) {
-    if (el.tagName.toLowerCase() !== 'block') continue;
-    const type = el.getAttribute('type');
-    if (type === 'procedures_defreturn') {
-      appendNumberShadow(el, 'RETURN', 0);
-    } else if (type === 'procedures_ifreturn') {
-      appendNumberShadow(el, 'VALUE', 0);
-    } else if (type === 'procedures_callnoreturn' || type === 'procedures_callreturn') {
-      const mutation = el.querySelector('mutation');
-      const argCount = mutation ? mutation.querySelectorAll('arg').length : 0;
-      for (let i = 0; i < argCount; i++) {
-        appendNumberShadow(el, `ARG${i}`, 0);
+    if (el.tagName.toLowerCase() === 'block') {
+      const type = el.getAttribute('type');
+      if (type === 'procedures_defreturn') {
+        appendNumberShadow(el, 'RETURN', 0);
+      } else if (type === 'procedures_ifreturn') {
+        appendNumberShadow(el, 'VALUE', 0);
+      } else if (type === 'procedures_callnoreturn' || type === 'procedures_callreturn') {
+        appendLocalVarItems();
+        const mutation = el.querySelector('mutation');
+        const argCount = mutation ? mutation.querySelectorAll('arg').length : 0;
+        for (let i = 0; i < argCount; i++) {
+          appendNumberShadow(el, `ARG${i}`, 0);
+        }
       }
     }
+    result.push(el);
   }
-  return items;
+
+  appendLocalVarItems();
+  return result;
 }
 
 export const BlocklyWorkspace = React.forwardRef<
@@ -216,6 +263,9 @@ export const BlocklyWorkspace = React.forwardRef<
     workspaceRef.current = workspace;
 
     // 註冊自訂變數與函式抽屜：為「設為」「回傳」「函式參數」自動補上可直接輸入常數的影子積木
+    workspace.registerButtonCallback('CREATE_LOCAL_VARIABLE', (button) => {
+      Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace());
+    });
     workspace.registerToolboxCategoryCallback('VARIABLE', buildVariableFlyout);
     workspace.registerToolboxCategoryCallback('PROCEDURE', buildProcedureFlyout);
 

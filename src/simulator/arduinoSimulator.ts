@@ -883,6 +883,20 @@ export class ArduinoSimulator {
         return;
       }
 
+      case 'local_var_declare': {
+        const varId = String(node.fields.VAR ?? '');
+        const declType = (String(node.fields.TYPE ?? 'int') as VarCType) || 'int';
+        const rawVal = this.evalExpr(node.inputs.VALUE ?? null);
+        const val = coerceForType(rawVal, declType);
+        if (this.localScopes.length === 0) {
+          this.localScopes.push({});
+        }
+        this.localScopes[this.localScopes.length - 1][varId] = val;
+        this.markStep(node.id, `宣告區域變數 (${declType}) = ${String(val)}`);
+        yield;
+        return;
+      }
+
       case 'variables_set': {
         const varId = String(node.fields.VAR ?? '');
         const val = this.evalExpr(node.inputs.VALUE ?? null);
@@ -967,13 +981,18 @@ export class ArduinoSimulator {
   }
 
   private *runProgram(): Generator<void, void, void> {
-    // 1. Execute setup()
-    for (const chain of this.program.setupChains) {
-      if (chain.first) {
-        const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
-        yield* this.execChain(chain.first, ctrl);
-        if (ctrl.stopProgram) return;
+    // 1. Execute setup() inside its own local scope frame
+    this.localScopes.push({});
+    try {
+      for (const chain of this.program.setupChains) {
+        if (chain.first) {
+          const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
+          yield* this.execChain(chain.first, ctrl);
+          if (ctrl.stopProgram) return;
+        }
       }
+    } finally {
+      this.localScopes.pop();
     }
 
     // 2. Execute loop() repeatedly if non-empty
@@ -985,10 +1004,15 @@ export class ArduinoSimulator {
     while (true) {
       this.loopIteration++;
       const stepsBefore = this.stepCount;
-      for (const chain of activeLoops) {
-        const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
-        yield* this.execChain(chain.first, ctrl);
-        if (ctrl.stopProgram) return;
+      this.localScopes.push({});
+      try {
+        for (const chain of activeLoops) {
+          const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
+          yield* this.execChain(chain.first, ctrl);
+          if (ctrl.stopProgram) return;
+        }
+      } finally {
+        this.localScopes.pop();
       }
       if (this.stepCount === stepsBefore) {
         // Only comments inside loop() -> stop cleanly instead of spinning forever

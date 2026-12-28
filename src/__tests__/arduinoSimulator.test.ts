@@ -246,4 +246,95 @@ describe('ArduinoSimulator', () => {
     const s2 = sim.step();
     expect(s2.variables.v_res2.value).toBe(12);
   });
+
+  it('scopes function-local variables independently from global variables in simulator', () => {
+    const state = {
+      variables: [
+        { name: 'a', id: 'p_a' },
+        { name: 'b', id: 'p_b' },
+        { name: 'temp', id: 'l_temp' },
+        { name: 'out', id: 'g_out' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'calcAvg' },
+            extraState: {
+              params: [
+                { name: 'a', id: 'p_a' },
+                { name: 'b', id: 'p_b' },
+              ],
+            },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'local_var_declare',
+                  fields: { TYPE: 'float', VAR: { id: 'l_temp' } },
+                  inputs: {
+                    VALUE: {
+                      block: {
+                        type: 'op_arithmetic',
+                        fields: { OP: '+' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_a' } } } },
+                          B: { block: { type: 'variables_get', fields: { VAR: { id: 'p_b' } } } },
+                        },
+                      },
+                    },
+                  },
+                  next: {
+                    block: {
+                      type: 'variables_set',
+                      fields: { VAR: { id: 'l_temp' } },
+                      inputs: {
+                        VALUE: {
+                          block: {
+                            type: 'op_arithmetic',
+                            fields: { OP: '/' },
+                            inputs: {
+                              A: { block: { type: 'variables_get', fields: { VAR: { id: 'l_temp' } } } },
+                              B: { block: { type: 'op_number', fields: { NUM: 2 } } },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              RETURN: { block: { type: 'variables_get', fields: { VAR: { id: 'l_temp' } } } },
+            },
+          },
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'variables_set',
+                fields: { VAR: { id: 'g_out' } },
+                inputs: {
+                  VALUE: {
+                    block: {
+                      type: 'procedures_callreturn',
+                      extraState: { name: 'calcAvg', params: ['a', 'b'] },
+                      inputs: {
+                        ARG0: { block: { type: 'op_number', fields: { NUM: 3 } } },
+                        ARG1: { block: { type: 'op_number', fields: { NUM: 4 } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const { sim } = createSimFromState(state);
+    const s1 = sim.step();
+    expect(s1.variables.g_out.cType).toBe('float');
+    expect(s1.variables.g_out.value).toBe(3.5);
+  });
 });

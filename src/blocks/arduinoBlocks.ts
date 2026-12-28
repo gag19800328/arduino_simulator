@@ -629,7 +629,40 @@ export function registerArduinoBlocks(): void {
     },
 
     // ===========================
-    // 7. 備註 (Comments)
+    // 7. 函式區域變數 (Local Variable)
+    // ===========================
+    {
+      type: 'local_var_declare',
+      message0: '區域變數 %1 %2 設為 %3',
+      args0: [
+        {
+          type: 'field_dropdown',
+          name: 'TYPE',
+          options: [
+            ['整數 int', 'int'],
+            ['小數 float', 'float'],
+            ['字串 String', 'String'],
+          ],
+        },
+        {
+          type: 'field_variable',
+          name: 'VAR',
+          variable: 'temp',
+        },
+        {
+          type: 'input_value',
+          name: 'VALUE',
+        },
+      ],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'procedure_blocks',
+      tooltip: '在函式（或區塊）內宣告區域變數並設定初始值，不影響全域變數',
+    },
+
+    // ===========================
+    // 8. 備註 (Comments)
     // ===========================
     {
       type: 'arduino_comment',
