@@ -34,6 +34,70 @@ interface BlocklyWorkspaceProps {
   simulator: SimulatorState;
 }
 
+function appendNumberShadow(blockEl: Element, inputName: string, defaultNum: number): void {
+  const existing = Array.from(blockEl.children).find(
+    (child) => child.tagName.toLowerCase() === 'value' && child.getAttribute('name') === inputName,
+  );
+  if (existing) {
+    // Replace built-in math_number shadow with our op_number shadow for consistent Scratch 3 look
+    const shadow = existing.querySelector('shadow');
+    if (shadow) {
+      shadow.setAttribute('type', 'op_number');
+      const field = shadow.querySelector('field');
+      if (field) {
+        field.setAttribute('name', 'NUM');
+        field.textContent = String(defaultNum);
+      }
+    }
+    return;
+  }
+
+  const valueEl = Blockly.utils.xml.createElement('value');
+  valueEl.setAttribute('name', inputName);
+  const shadowEl = Blockly.utils.xml.createElement('shadow');
+  shadowEl.setAttribute('type', 'op_number');
+  const fieldEl = Blockly.utils.xml.createElement('field');
+  fieldEl.setAttribute('name', 'NUM');
+  fieldEl.textContent = String(defaultNum);
+  shadowEl.appendChild(fieldEl);
+  valueEl.appendChild(shadowEl);
+  blockEl.appendChild(valueEl);
+}
+
+function buildVariableFlyout(ws: Blockly.WorkspaceSvg): Element[] {
+  const items = Blockly.Variables.flyoutCategory(ws);
+  for (const el of items) {
+    if (el.tagName.toLowerCase() !== 'block') continue;
+    const type = el.getAttribute('type');
+    if (type === 'variables_set') {
+      appendNumberShadow(el, 'VALUE', 0);
+    } else if (type === 'math_change') {
+      appendNumberShadow(el, 'DELTA', 1);
+    }
+  }
+  return items;
+}
+
+function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
+  const items = Blockly.Procedures.flyoutCategory(ws);
+  for (const el of items) {
+    if (el.tagName.toLowerCase() !== 'block') continue;
+    const type = el.getAttribute('type');
+    if (type === 'procedures_defreturn') {
+      appendNumberShadow(el, 'RETURN', 0);
+    } else if (type === 'procedures_ifreturn') {
+      appendNumberShadow(el, 'VALUE', 0);
+    } else if (type === 'procedures_callnoreturn' || type === 'procedures_callreturn') {
+      const mutation = el.querySelector('mutation');
+      const argCount = mutation ? mutation.querySelectorAll('arg').length : 0;
+      for (let i = 0; i < argCount; i++) {
+        appendNumberShadow(el, `ARG${i}`, 0);
+      }
+    }
+  }
+  return items;
+}
+
 export const BlocklyWorkspace = React.forwardRef<
   BlocklyWorkspaceHandle,
   BlocklyWorkspaceProps
@@ -150,6 +214,10 @@ export const BlocklyWorkspace = React.forwardRef<
     });
 
     workspaceRef.current = workspace;
+
+    // 註冊自訂變數與函式抽屜：為「設為」「回傳」「函式參數」自動補上可直接輸入常數的影子積木
+    workspace.registerToolboxCategoryCallback('VARIABLE', buildVariableFlyout);
+    workspace.registerToolboxCategoryCallback('PROCEDURE', buildProcedureFlyout);
 
     Blockly.Events.disable();
     try {

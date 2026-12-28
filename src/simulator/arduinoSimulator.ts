@@ -227,6 +227,8 @@ function toBoolean(val: SimValue): boolean {
 interface ExecControl {
   breakLoop: boolean;
   stopProgram: boolean;
+  returnFlag?: boolean;
+  returnValue?: SimValue;
 }
 
 /**
@@ -606,6 +608,9 @@ export class ArduinoSimulator {
           while (!gen.next().done && guard++ < 500) {
             // drain
           }
+          if (ctrl.returnFlag) {
+            return ctrl.returnValue ?? 0;
+          }
           return this.evalExpr(def.inputs.RETURN ?? null);
         } finally {
           this.localScopes.pop();
@@ -631,7 +636,7 @@ export class ArduinoSimulator {
     ctrl: ExecControl,
   ): Generator<void, void, void> {
     let curr = first;
-    while (curr && !ctrl.breakLoop && !ctrl.stopProgram) {
+    while (curr && !ctrl.breakLoop && !ctrl.stopProgram && !ctrl.returnFlag) {
       if (curr.enabled) {
         yield* this.execStatement(curr, ctrl);
       }
@@ -666,13 +671,18 @@ export class ArduinoSimulator {
 
       case 'control_forever': {
         const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
-        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram && !innerCtrl.returnFlag) {
           this.markStep(node.id, '進入重複無限次迴圈');
           yield;
           const beforeSteps = this.stepCount;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
           if (innerCtrl.stopProgram) {
             ctrl.stopProgram = true;
+            return;
+          }
+          if (innerCtrl.returnFlag) {
+            ctrl.returnFlag = true;
+            ctrl.returnValue = innerCtrl.returnValue;
             return;
           }
           if (this.stepCount === beforeSteps) {
@@ -685,13 +695,17 @@ export class ArduinoSimulator {
       case 'control_repeat': {
         const times = Math.max(0, Math.floor(toNumber(this.evalExpr(node.inputs.TIMES ?? null))));
         const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
-        for (let i = 0; i < times && !innerCtrl.breakLoop && !innerCtrl.stopProgram; i++) {
+        for (let i = 0; i < times && !innerCtrl.breakLoop && !innerCtrl.stopProgram && !innerCtrl.returnFlag; i++) {
           this.markStep(node.id, `重複迴圈：第 ${i + 1} / ${times} 次`);
           yield;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
         }
         if (innerCtrl.stopProgram) {
           ctrl.stopProgram = true;
+        }
+        if (innerCtrl.returnFlag) {
+          ctrl.returnFlag = true;
+          ctrl.returnValue = innerCtrl.returnValue;
         }
         return;
       }
@@ -730,7 +744,7 @@ export class ArduinoSimulator {
 
       case 'control_repeat_until': {
         const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
-        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram && !innerCtrl.returnFlag) {
           const done = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
           this.markStep(node.id, `重複直到條件：${done ? '已成立，結束迴圈' : '尚未成立，繼續執行'}`);
           yield;
@@ -740,12 +754,16 @@ export class ArduinoSimulator {
         if (innerCtrl.stopProgram) {
           ctrl.stopProgram = true;
         }
+        if (innerCtrl.returnFlag) {
+          ctrl.returnFlag = true;
+          ctrl.returnValue = innerCtrl.returnValue;
+        }
         return;
       }
 
       case 'control_while': {
         const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
-        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram && !innerCtrl.returnFlag) {
           const cond = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
           this.markStep(node.id, `while 條件：${cond ? 'true，執行迴圈' : 'false，結束迴圈'}`);
           yield;
@@ -754,6 +772,10 @@ export class ArduinoSimulator {
         }
         if (innerCtrl.stopProgram) {
           ctrl.stopProgram = true;
+        }
+        if (innerCtrl.returnFlag) {
+          ctrl.returnFlag = true;
+          ctrl.returnValue = innerCtrl.returnValue;
         }
         return;
       }
@@ -891,6 +913,25 @@ export class ArduinoSimulator {
           ? `變數 ${vInfo.name} 改變 ${delta >= 0 ? '+' : ''}${delta} → ${String(vInfo.value)}`
           : `變數改變 ${delta}`;
         yield;
+        return;
+      }
+
+      case 'procedures_ifreturn': {
+        const cond = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
+        if (cond) {
+          const hasValue = Object.prototype.hasOwnProperty.call(node.inputs, 'VALUE');
+          const val = hasValue ? this.evalExpr(node.inputs.VALUE ?? null) : 0;
+          ctrl.returnFlag = true;
+          ctrl.returnValue = val;
+          this.markStep(
+            node.id,
+            hasValue ? `條件成立，函式提早回傳 ${String(val)}` : '條件成立，提前結束函式',
+          );
+          yield;
+        } else {
+          this.markStep(node.id, '函式回傳條件不成立，繼續執行');
+          yield;
+        }
         return;
       }
 

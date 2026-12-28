@@ -135,6 +135,7 @@ export function applyTraditionalChineseMessages(): void {
     MATH_CHANGE_TITLE: '變數 %1 改變 %2',
 
     // Procedures / Custom Blocks
+    CONTROLS_IF_MSG_IF: '如果',
     PROCEDURES_DEFNORETURN_TITLE: '定義函式',
     PROCEDURES_DEFNORETURN_PROCEDURE: '我的積木',
     PROCEDURES_BEFORE_PARAMS: '參數：',
@@ -149,7 +150,8 @@ export function applyTraditionalChineseMessages(): void {
     PROCEDURES_MUTATORCONTAINER_TITLE: '參數列表',
     PROCEDURES_MUTATORARG_TITLE: '參數名稱：',
     PROCEDURES_CREATE_DO: '建立「%1」呼叫積木',
-    PROCEDURES_IFRETURN_WARNING: '警告：此積木只能在函式定義內使用。',
+    PROCEDURES_IFRETURN_TOOLTIP: '在「定義函式」或「定義回傳函式」內使用：條件成立時提前回傳數值或結束函式',
+    PROCEDURES_IFRETURN_WARNING: '警告：此「如果…回傳」積木只能放在「定義函式」或「定義回傳函式」內部使用。',
     PROCEDURES_ALLOW_STATEMENTS: '允許陳述句',
     UNNAMED_KEY: '未命名',
   });

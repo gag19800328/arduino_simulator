@@ -166,4 +166,84 @@ describe('ArduinoSimulator', () => {
     const finished = sim.step();
     expect(finished.phase).toBe('finished');
   });
+
+  it('evaluates procedures_ifreturn early return accurately in simulator', () => {
+    const state = {
+      variables: [
+        { name: 'x', id: 'p_x' },
+        { name: 'res1', id: 'v_res1' },
+        { name: 'res2', id: 'v_res2' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'clampZero' },
+            extraState: { params: [{ name: 'x', id: 'p_x' }] },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'procedures_ifreturn',
+                  inputs: {
+                    CONDITION: {
+                      block: {
+                        type: 'op_compare',
+                        fields: { OP: '<' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+                          B: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                        },
+                      },
+                    },
+                    VALUE: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                  },
+                },
+              },
+              RETURN: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+            },
+          },
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'variables_set',
+                fields: { VAR: { id: 'v_res1' } },
+                inputs: {
+                  VALUE: {
+                    block: {
+                      type: 'procedures_callreturn',
+                      extraState: { name: 'clampZero', params: ['x'] },
+                      inputs: { ARG0: { block: { type: 'op_number', fields: { NUM: -5 } } } },
+                    },
+                  },
+                },
+                next: {
+                  block: {
+                    type: 'variables_set',
+                    fields: { VAR: { id: 'v_res2' } },
+                    inputs: {
+                      VALUE: {
+                        block: {
+                          type: 'procedures_callreturn',
+                          extraState: { name: 'clampZero', params: ['x'] },
+                          inputs: { ARG0: { block: { type: 'op_number', fields: { NUM: 12 } } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const { sim } = createSimFromState(state);
+    const s1 = sim.step();
+    expect(s1.variables.v_res1.value).toBe(0);
+    const s2 = sim.step();
+    expect(s2.variables.v_res2.value).toBe(12);
+  });
 });

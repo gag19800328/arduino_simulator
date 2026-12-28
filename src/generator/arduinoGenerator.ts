@@ -364,6 +364,13 @@ function generateValue(
 
 function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): string {
   if (!block.isEnabled()) {
+    if (block.type === 'procedures_ifreturn') {
+      ctx.diagnostics.push({
+        severity: 'warning',
+        message: '「如果…回傳」積木必須放在「定義函式」或「定義回傳函式」內部才能啟用並轉譯。',
+        blockId: block.id,
+      });
+    }
     return `// [已停用積木: ${block.type}]`;
   }
 
@@ -590,6 +597,15 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       return `${cName}(${args.join(', ')});`;
     }
 
+    case 'procedures_ifreturn': {
+      const cond = generateValue(block.getInputTargetBlock('CONDITION'), ctx, 'false');
+      if (block.getInput('VALUE')) {
+        const retVal = generateValue(block.getInputTargetBlock('VALUE'), ctx, '0');
+        return `if (${cond}) {\n  return ${retVal};\n}`;
+      }
+      return `if (${cond}) {\n  return;\n}`;
+    }
+
     case 'arduino_comment': {
       const text = String(block.getFieldValue('TEXT') ?? '').replace(/\r?\n/g, ' ');
       return `// ${text}`;
@@ -711,6 +727,11 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     funcNameMap,
     diagnostics: [],
   };
+
+  // Pre-seed procedure parameters as float so return type inference (e.g. x + y) matches float params
+  for (const paramId of procParamIds) {
+    ctx.varTypeById.set(paramId, 'float');
+  }
 
   // Pre-scan variable types from assignments (two passes for var-to-var propagation)
   for (let pass = 0; pass < 2; pass++) {

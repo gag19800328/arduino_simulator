@@ -377,4 +377,63 @@ describe('generateArduinoCode', () => {
     expect(result.code).not.toContain('i < 2.5');
     expect(result.code).toContain('for (int i = 0, _n_i = (int)floor(n); i < _n_i; i++) {');
   });
+
+  it('supports procedures_ifreturn inside custom functions and infers float return type for float params', () => {
+    const state = {
+      variables: [
+        { name: 'x', id: 'p_x' },
+        { name: 'y', id: 'p_y' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defreturn',
+            fields: { NAME: 'safeSum' },
+            extraState: {
+              params: [
+                { name: 'x', id: 'p_x' },
+                { name: 'y', id: 'p_y' },
+              ],
+            },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'procedures_ifreturn',
+                  inputs: {
+                    CONDITION: {
+                      block: {
+                        type: 'op_compare',
+                        fields: { OP: '<' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+                          B: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                        },
+                      },
+                    },
+                    VALUE: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                  },
+                },
+              },
+              RETURN: {
+                block: {
+                  type: 'op_arithmetic',
+                  fields: { OP: '+' },
+                  inputs: {
+                    A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+                    B: { block: { type: 'variables_get', fields: { VAR: { id: 'p_y' } } } },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.code).toContain('float safeSum(float x, float y) {');
+    expect(result.code).toContain('if ((x < 0)) {\n    return 0;\n  }');
+    expect(result.code).toContain('return (x + y);');
+  });
 });
