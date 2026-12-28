@@ -1,4 +1,5 @@
 import * as Blockly from 'blockly';
+import { FieldMultilineText } from './fieldMultilineText';
 import { applyTraditionalChineseMessages } from './scratchTheme';
 
 export const DIGITAL_PIN_OPTIONS: [string, string][] = [
@@ -62,6 +63,12 @@ export function registerArduinoBlocks(): void {
   registered = true;
 
   applyTraditionalChineseMessages();
+
+  try {
+    Blockly.fieldRegistry.register('field_multilinetext', FieldMultilineText);
+  } catch {
+    // Already registered
+  }
 
   Blockly.defineBlocksWithJsonArray([
     // ===========================
@@ -615,25 +622,31 @@ export function registerArduinoBlocks(): void {
     },
 
     // ===========================
-    // 7. 備註與自訂 C 程式碼 (Comments & Raw C)
+    // 7. 備註 (Comments)
     // ===========================
     {
       type: 'arduino_comment',
-      message0: '// 註解：%1',
+      message0: '單行註解 %1',
       args0: [{ type: 'field_input', name: 'TEXT', text: '說明文字' }],
       previousStatement: null,
       nextStatement: null,
       style: 'comments_blocks',
-      tooltip: '在產生的 C 程式碼中插入單行註解',
+      tooltip: '在產生的 C 程式碼中插入單行註解（// ...）',
     },
     {
-      type: 'arduino_raw_c',
-      message0: 'C 程式碼：%1',
-      args0: [{ type: 'field_input', name: 'CODE', text: '// 自訂 C 敘述;' }],
+      type: 'arduino_multiline_comment',
+      message0: '多行註解 %1',
+      args0: [
+        {
+          type: 'field_multilinetext',
+          name: 'TEXT',
+          text: '多行說明文字\n按 Enter 可換行',
+        },
+      ],
       previousStatement: null,
       nextStatement: null,
       style: 'comments_blocks',
-      tooltip: '直接嵌入一行自訂 Arduino C/C++ 程式碼',
+      tooltip: '在產生的 C 程式碼中插入多行區塊註解（/* ... */），輸入時按 Enter 可直接換行（Ctrl+Enter 完成）',
     },
   ]);
 }

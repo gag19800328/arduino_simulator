@@ -519,9 +519,11 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       return `// ${text}`;
     }
 
-    case 'arduino_raw_c': {
-      const raw = String(block.getFieldValue('CODE') ?? '').trim();
-      return raw || '// (空白自訂 C 程式碼)';
+    case 'arduino_multiline_comment': {
+      const raw = String(block.getFieldValue('TEXT') ?? '').replace(/\*\//g, '* /');
+      const lines = raw.replace(/\r\n/g, '\n').split('\n');
+      const body = lines.map((line) => (line.length > 0 ? ` * ${line}` : ' *')).join('\n');
+      return `/*\n${body}\n */`;
     }
 
     default:

@@ -234,7 +234,7 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
       categorystyle: 'comments_category',
       contents: [
         { kind: 'block', type: 'arduino_comment' },
-        { kind: 'block', type: 'arduino_raw_c' },
+        { kind: 'block', type: 'arduino_multiline_comment' },
       ],
     },
   ],

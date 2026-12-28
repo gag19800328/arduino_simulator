@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeAll } from 'vitest';
 import * as Blockly from 'blockly';
 import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
+import { ARDUINO_TOOLBOX } from '../blocks/toolbox';
 import { generateArduinoCode } from '../generator/arduinoGenerator';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 
@@ -143,5 +144,40 @@ describe('generateArduinoCode', () => {
     expect(result.code).toContain('for (int i = 0; i < 3; i++) {');
     expect(result.code).toContain('for (int j = 0; j < 4; j++) {');
     expect(result.diagnostics.some((d) => d.severity === 'warning')).toBe(true);
+  });
+
+  it('generates single-line and multi-line comments and removes raw C block from toolbox', () => {
+    const state = {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'arduino_comment',
+                fields: { TEXT: '初始化 LED 腳位' },
+                next: {
+                  block: {
+                    type: 'arduino_multiline_comment',
+                    fields: { TEXT: '第一行說明\n第二行說明\n避免提早關閉 */ 測試' },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+
+    expect(result.code).toContain('  // 初始化 LED 腳位');
+    expect(result.code).toContain('  /*\n   * 第一行說明\n   * 第二行說明\n   * 避免提早關閉 * / 測試\n   */');
+
+    const toolboxJson = JSON.stringify(ARDUINO_TOOLBOX);
+    expect(toolboxJson).not.toContain('arduino_raw_c');
+    expect(toolboxJson).toContain('arduino_comment');
+    expect(toolboxJson).toContain('arduino_multiline_comment');
   });
 });
