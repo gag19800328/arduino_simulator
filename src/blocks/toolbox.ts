@@ -62,6 +62,7 @@ export const ARDUINO_TOOLBOX: Blockly.utils.toolbox.ToolboxDefinition = {
         { kind: 'block', type: 'control_repeat_until' },
         { kind: 'block', type: 'control_while' },
         { kind: 'block', type: 'control_break' },
+        { kind: 'block', type: 'control_stop' },
       ],
     },
     {

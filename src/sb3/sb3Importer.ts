@@ -464,8 +464,14 @@ export function convertSb3TargetToWorkspace(
         };
       }
 
-      case 'control_stop':
-        return { type: 'control_break' };
+      case 'control_stop': {
+        const stopOption = String(block.fields?.STOP_OPTION?.[0] ?? 'all');
+        if (stopOption === 'other scripts in sprite') {
+          warnings.push('Scratch 的「停止這個角色的其他程式」在單執行緒 Arduino 無直接對應，已保留為註解。');
+          return makeCommentBlock('[Scratch: 停止這個角色的其他程式]');
+        }
+        return { type: 'control_stop' };
+      }
 
       case 'data_setvariableto': {
         const varName = String(block.fields?.VARIABLE?.[0] ?? 'x');

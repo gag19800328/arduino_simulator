@@ -194,16 +194,22 @@ export const App: React.FC = () => {
     project: Sb3ProjectJson,
     targetIndex: number,
   ) => {
-    const imported = convertSb3TargetToWorkspace(project, targetIndex);
-    workspaceRef.current?.loadState(imported.workspaceState);
-    const baseName = fileName.replace(/\.sb3$/i, '') || 'scratch_import';
-    setProjectName(baseName);
-    setExtraNotes([
-      `已從 ${fileName} 匯入角色「${imported.targetName}」（共轉換 ${imported.convertedBlocks} 個積木）`,
-      ...imported.warnings,
-    ]);
-    setPendingSb3(null);
-    showToast(`已匯入 Scratch 3 角色「${imported.targetName}」並即時轉譯！`);
+    try {
+      const imported = convertSb3TargetToWorkspace(project, targetIndex);
+      workspaceRef.current?.loadState(imported.workspaceState);
+      const baseName = fileName.replace(/\.sb3$/i, '') || 'scratch_import';
+      setProjectName(baseName);
+      setExtraNotes([
+        `已從 ${fileName} 匯入角色「${imported.targetName}」（共轉換 ${imported.convertedBlocks} 個積木）`,
+        ...imported.warnings,
+      ]);
+      setPendingSb3(null);
+      showToast(`已匯入 Scratch 3 角色「${imported.targetName}」並即時轉譯！`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '匯入 .sb3 積木失敗';
+      setPendingSb3(null);
+      showToast(`匯入失敗（原工作區已保留）：${message}`);
+    }
   };
 
   const handleOpenProjectFile = async (file: File) => {
@@ -215,7 +221,7 @@ export const App: React.FC = () => {
         blocks?: unknown;
       };
       const workspaceState = parsed.workspace ?? (parsed.blocks ? parsed : null);
-      if (!workspaceState) {
+      if (!workspaceState || typeof workspaceState !== 'object') {
         throw new Error('無效的專案 JSON 格式');
       }
       workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
@@ -224,7 +230,7 @@ export const App: React.FC = () => {
       showToast(`已開啟專案「${file.name}」`);
     } catch (err) {
       const message = err instanceof Error ? err.message : '讀取專案檔失敗';
-      showToast(message);
+      showToast(`開啟專案失敗（原工作區已保留）：${message}`);
     }
   };
 

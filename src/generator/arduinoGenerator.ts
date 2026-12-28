@@ -45,6 +45,8 @@ export interface TranspileResult {
   };
 }
 
+type SectionKind = 'setup' | 'loop' | 'void_fn' | 'value_fn';
+
 interface GeneratorContext {
   workspace: Blockly.Workspace;
   includes: Set<string>;
@@ -55,6 +57,9 @@ interface GeneratorContext {
   usesUltrasonic: boolean;
   usesRandom: boolean;
   loopDepth: number;
+  cLoopDepth: number;
+  currentSection: SectionKind;
+  currentReturnType: VarCType;
   varNameById: Map<string, string>;
   varTypeById: Map<string, VarCType>;
   funcNameMap: Map<string, string>;
@@ -207,6 +212,17 @@ function generateValue(
       const op = block.getFieldValue('OP') || '+';
       const a = generateValue(block.getInputTargetBlock('A'), ctx, '0');
       const b = generateValue(block.getInputTargetBlock('B'), ctx, '0');
+      if (op === '/') {
+        // 避免 C++ 整數除法截斷（例如 1 / 2 == 0），一律採用浮點數除法與模擬器一致（BUG-02）
+        const trimmedA = a.trim();
+        if (/^-?\d+$/.test(trimmedA)) {
+          return `(${trimmedA}.0 / ${b})`;
+        }
+        if (/^-?\d+\.\d+$/.test(trimmedA)) {
+          return `(${trimmedA} / ${b})`;
+        }
+        return `((float)(${a}) / (${b}))`;
+      }
       return `(${a} ${op} ${b})`;
     }
 
@@ -363,7 +379,9 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
     }
 
     case 'control_forever': {
+      ctx.cLoopDepth++;
       const body = generateStatementChain(block.getInputTargetBlock('BODY'), ctx);
+      ctx.cLoopDepth--;
       if (!body.trim()) {
         return 'while (true) {\n  // 重複執行\n}';
       }
@@ -374,12 +392,25 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       const times = generateValue(block.getInputTargetBlock('TIMES'), ctx, '10');
       const idxVar = getLoopIndexName(ctx.loopDepth);
       ctx.loopDepth++;
+      ctx.cLoopDepth++;
       const body = generateStatementChain(block.getInputTargetBlock('BODY'), ctx);
+      ctx.cLoopDepth--;
       ctx.loopDepth--;
-      if (!body.trim()) {
-        return `for (int ${idxVar} = 0; ${idxVar} < ${times}; ${idxVar}++) {\n}`;
+
+      // 與模擬器一致：進入迴圈前計算一次次數並向下取整（BUG-04）
+      const trimmedTimes = times.trim();
+      let header: string;
+      if (/^-?\d+(\.\d+)?$/.test(trimmedTimes)) {
+        const count = Math.max(0, Math.floor(Number(trimmedTimes)));
+        header = `for (int ${idxVar} = 0; ${idxVar} < ${count}; ${idxVar}++)`;
+      } else {
+        header = `for (int ${idxVar} = 0, _n_${idxVar} = (int)floor(${times}); ${idxVar} < _n_${idxVar}; ${idxVar}++)`;
       }
-      return `for (int ${idxVar} = 0; ${idxVar} < ${times}; ${idxVar}++) {\n${indentBlock(body)}\n}`;
+
+      if (!body.trim()) {
+        return `${header} {\n}`;
+      }
+      return `${header} {\n${indentBlock(body)}\n}`;
     }
 
     case 'control_if': {
@@ -402,18 +433,54 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'control_repeat_until': {
       const cond = generateValue(block.getInputTargetBlock('CONDITION'), ctx, 'true');
+      ctx.cLoopDepth++;
       const body = generateStatementChain(block.getInputTargetBlock('BODY'), ctx);
+      ctx.cLoopDepth--;
       return `while (!(${cond})) {\n${body ? indentBlock(body) + '\n' : ''}}`;
     }
 
     case 'control_while': {
       const cond = generateValue(block.getInputTargetBlock('CONDITION'), ctx, 'false');
+      ctx.cLoopDepth++;
       const body = generateStatementChain(block.getInputTargetBlock('BODY'), ctx);
+      ctx.cLoopDepth--;
       return `while (${cond}) {\n${body ? indentBlock(body) + '\n' : ''}}`;
     }
 
-    case 'control_break':
-      return 'break;';
+    case 'control_break': {
+      // 僅在真正的 C 迴圈（for/while）內才輸出 break;，否則依所在函式輸出合法 return（BUG-03）
+      if (ctx.cLoopDepth > 0) {
+        return 'break;';
+      }
+      if (ctx.currentSection === 'loop') {
+        ctx.diagnostics.push({
+          severity: 'warning',
+          message:
+            '「跳出目前迴圈」位於主迴圈（loop）最外層，已轉譯為 return;（結束本次 loop 執行；若要永久停止程式請改用「停止執行程式」積木）。',
+          blockId: block.id,
+        });
+        return 'return; // 結束本次 loop()';
+      }
+      if (ctx.currentSection === 'value_fn') {
+        ctx.diagnostics.push({
+          severity: 'warning',
+          message: '「跳出目前迴圈」未位於迴圈內，已改為回傳函式預設值。',
+          blockId: block.id,
+        });
+        return ctx.currentReturnType === 'String'
+          ? 'return ""; // 結束函式'
+          : 'return 0; // 結束函式';
+      }
+      ctx.diagnostics.push({
+        severity: 'warning',
+        message: '「跳出目前迴圈」未位於迴圈內，已轉譯為 return;（結束目前函式）。',
+        blockId: block.id,
+      });
+      return 'return; // 結束目前函式';
+    }
+
+    case 'control_stop':
+      return 'while (true) { delay(100); } // 停止執行程式';
 
     case 'arduino_builtin_led': {
       const state = String(block.getFieldValue('STATE') ?? 'HIGH');
@@ -636,6 +703,9 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     usesUltrasonic: false,
     usesRandom: false,
     loopDepth: 0,
+    cLoopDepth: 0,
+    currentSection: 'setup',
+    currentReturnType: 'int',
     varNameById,
     varTypeById: new Map<string, VarCType>(),
     funcNameMap,
@@ -673,11 +743,13 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
         ? paramModels.map((m) => `float ${getVarCName(ctx, m.getId())}`)
         : getProcedureParamNames(proc).map((name) => `float ${sanitizeCIdentifier(name, 'arg')}`);
 
-    const bodyCode = generateStatementChain(proc.getInputTargetBlock('STACK'), ctx);
-
     if (proc.type === 'procedures_defreturn') {
       const returnBlock = proc.getInputTargetBlock('RETURN');
       const retType = inferExprType(returnBlock, ctx);
+      ctx.currentSection = 'value_fn';
+      ctx.currentReturnType = retType;
+      ctx.cLoopDepth = 0;
+      const bodyCode = generateStatementChain(proc.getInputTargetBlock('STACK'), ctx);
       const retExpr = generateValue(returnBlock, ctx, retType === 'String' ? '""' : '0');
       const fullBody = [bodyCode, markBlock(proc.id, `return ${retExpr};`)]
         .filter(Boolean)
@@ -689,6 +761,9 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
         ),
       );
     } else {
+      ctx.currentSection = 'void_fn';
+      ctx.cLoopDepth = 0;
+      const bodyCode = generateStatementChain(proc.getInputTargetBlock('STACK'), ctx);
       functionDefs.push(
         markBlock(
           proc.id,
@@ -707,10 +782,14 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
 
     if (top.type === 'arduino_setup') {
       setupHatIds.push(top.id);
+      ctx.currentSection = 'setup';
+      ctx.cLoopDepth = 0;
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) setupChunks.push(body);
     } else if (top.type === 'arduino_loop') {
       loopHatIds.push(top.id);
+      ctx.currentSection = 'loop';
+      ctx.cLoopDepth = 0;
       const body = generateStatementChain(top.getNextBlock(), ctx);
       if (body) loopChunks.push(body);
     } else if (top.type === 'scratch_when_flag_clicked') {
@@ -721,10 +800,14 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
       let current = top.getNextBlock();
       let foundForever = false;
 
+      ctx.currentSection = 'setup';
+      ctx.cLoopDepth = 0;
       while (current) {
         if (current.type === 'control_forever' && current.isEnabled()) {
           foundForever = true;
           loopHatIds.push(current.id);
+          ctx.currentSection = 'loop';
+          ctx.cLoopDepth = 0;
           const foreverBody = generateStatementChain(current.getInputTargetBlock('BODY'), ctx);
           if (foreverBody) loopChunks.push(foreverBody);
           break;

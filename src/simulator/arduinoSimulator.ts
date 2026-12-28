@@ -226,6 +226,7 @@ function toBoolean(val: SimValue): boolean {
 
 interface ExecControl {
   breakLoop: boolean;
+  stopProgram: boolean;
 }
 
 /**
@@ -599,7 +600,7 @@ export class ArduinoSimulator {
         this.localScopes.push(scope);
         try {
           // Execute function body synchronously for pure return expressions
-          const ctrl: ExecControl = { breakLoop: false };
+          const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
           const gen = this.execChain(def.inputs.STACK ?? null, ctrl);
           let guard = 0;
           while (!gen.next().done && guard++ < 500) {
@@ -630,7 +631,7 @@ export class ArduinoSimulator {
     ctrl: ExecControl,
   ): Generator<void, void, void> {
     let curr = first;
-    while (curr && !ctrl.breakLoop) {
+    while (curr && !ctrl.breakLoop && !ctrl.stopProgram) {
       if (curr.enabled) {
         yield* this.execStatement(curr, ctrl);
       }
@@ -664,14 +665,17 @@ export class ArduinoSimulator {
       }
 
       case 'control_forever': {
-        const innerCtrl: ExecControl = { breakLoop: false };
-        while (!innerCtrl.breakLoop) {
+        const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
           this.markStep(node.id, '進入重複無限次迴圈');
           yield;
           const beforeSteps = this.stepCount;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
+          if (innerCtrl.stopProgram) {
+            ctrl.stopProgram = true;
+            return;
+          }
           if (this.stepCount === beforeSteps) {
-            // Avoid tight spin on empty forever block
             yield;
           }
         }
@@ -680,11 +684,14 @@ export class ArduinoSimulator {
 
       case 'control_repeat': {
         const times = Math.max(0, Math.floor(toNumber(this.evalExpr(node.inputs.TIMES ?? null))));
-        const innerCtrl: ExecControl = { breakLoop: false };
-        for (let i = 0; i < times && !innerCtrl.breakLoop; i++) {
+        const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
+        for (let i = 0; i < times && !innerCtrl.breakLoop && !innerCtrl.stopProgram; i++) {
           this.markStep(node.id, `重複迴圈：第 ${i + 1} / ${times} 次`);
           yield;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
+        }
+        if (innerCtrl.stopProgram) {
+          ctrl.stopProgram = true;
         }
         return;
       }
@@ -722,32 +729,45 @@ export class ArduinoSimulator {
       }
 
       case 'control_repeat_until': {
-        const innerCtrl: ExecControl = { breakLoop: false };
-        while (!innerCtrl.breakLoop) {
+        const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
           const done = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
           this.markStep(node.id, `重複直到條件：${done ? '已成立，結束迴圈' : '尚未成立，繼續執行'}`);
           yield;
           if (done) break;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
         }
+        if (innerCtrl.stopProgram) {
+          ctrl.stopProgram = true;
+        }
         return;
       }
 
       case 'control_while': {
-        const innerCtrl: ExecControl = { breakLoop: false };
-        while (!innerCtrl.breakLoop) {
+        const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
+        while (!innerCtrl.breakLoop && !innerCtrl.stopProgram) {
           const cond = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
           this.markStep(node.id, `while 條件：${cond ? 'true，執行迴圈' : 'false，結束迴圈'}`);
           yield;
           if (!cond) break;
           yield* this.execChain(node.inputs.BODY ?? null, innerCtrl);
         }
+        if (innerCtrl.stopProgram) {
+          ctrl.stopProgram = true;
+        }
         return;
       }
 
       case 'control_break': {
         ctrl.breakLoop = true;
-        this.markStep(node.id, '跳出目前迴圈（break）');
+        this.markStep(node.id, '跳出目前迴圈 / 結束本次執行');
+        yield;
+        return;
+      }
+
+      case 'control_stop': {
+        ctrl.stopProgram = true;
+        this.markStep(node.id, '停止執行程式');
         yield;
         return;
       }
@@ -888,8 +908,11 @@ export class ArduinoSimulator {
         this.callDepth++;
         this.localScopes.push(scope);
         try {
-          const innerCtrl: ExecControl = { breakLoop: false };
+          const innerCtrl: ExecControl = { breakLoop: false, stopProgram: false };
           yield* this.execChain(def.inputs.STACK ?? null, innerCtrl);
+          if (innerCtrl.stopProgram) {
+            ctrl.stopProgram = true;
+          }
         } finally {
           this.localScopes.pop();
           this.callDepth--;
@@ -906,8 +929,9 @@ export class ArduinoSimulator {
     // 1. Execute setup()
     for (const chain of this.program.setupChains) {
       if (chain.first) {
-        const ctrl: ExecControl = { breakLoop: false };
+        const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
         yield* this.execChain(chain.first, ctrl);
+        if (ctrl.stopProgram) return;
       }
     }
 
@@ -921,8 +945,9 @@ export class ArduinoSimulator {
       this.loopIteration++;
       const stepsBefore = this.stepCount;
       for (const chain of activeLoops) {
-        const ctrl: ExecControl = { breakLoop: false };
+        const ctrl: ExecControl = { breakLoop: false, stopProgram: false };
         yield* this.execChain(chain.first, ctrl);
+        if (ctrl.stopProgram) return;
       }
       if (this.stepCount === stepsBefore) {
         // Only comments inside loop() -> stop cleanly instead of spinning forever

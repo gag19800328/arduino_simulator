@@ -54,11 +54,30 @@ export const BlocklyWorkspace = React.forwardRef<
     loadState(state: Record<string, unknown>) {
       const ws = workspaceRef.current;
       if (!ws) return;
+
+      // 1. 先於暫存無頭 Workspace 驗證載入，避免無效專案清空正式工作區（BUG-01）
+      const tempWs = new Blockly.Workspace();
+      try {
+        Blockly.serialization.workspaces.load(state, tempWs);
+      } finally {
+        tempWs.dispose();
+      }
+
+      // 2. 備份目前工作區狀態，若正式工作區載入階段仍發生例外可立即回復
+      const backupState = Blockly.serialization.workspaces.save(ws);
       Blockly.Events.disable();
       try {
         ws.clear();
         Blockly.serialization.workspaces.load(state, ws);
         ws.scrollCenter();
+      } catch (err) {
+        try {
+          ws.clear();
+          Blockly.serialization.workspaces.load(backupState, ws);
+        } catch {
+          // ignore secondary rollback failure
+        }
+        throw err;
       } finally {
         Blockly.Events.enable();
       }

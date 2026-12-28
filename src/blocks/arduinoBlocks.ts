@@ -210,7 +210,14 @@ export function registerArduinoBlocks(): void {
       previousStatement: null,
       nextStatement: null,
       style: 'control_blocks',
-      tooltip: '立即離開最內層迴圈（break）',
+      tooltip: '離開最內層迴圈（break）；若位於主迴圈（loop）最外層則結束本次迭代（return）',
+    },
+    {
+      type: 'control_stop',
+      message0: '停止執行程式',
+      previousStatement: null,
+      style: 'control_blocks',
+      tooltip: '停止整個程式繼續執行（Arduino 進入靜止等待迴圈，模擬器停止執行）',
     },
 
     // ===========================

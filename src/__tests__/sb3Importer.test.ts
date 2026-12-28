@@ -137,4 +137,54 @@ describe('sb3Importer', () => {
     expect(transpiled.code).toContain('delay(1000);');
     expect(transpiled.code).toContain('// [未對應 Scratch 積木: motion_movesteps]');
   });
+
+  it('BUG-03: maps Scratch control_stop to valid control_stop C++ instead of illegal break', () => {
+    const project: Sb3ProjectJson = {
+      targets: [
+        {
+          isStage: false,
+          name: 'Sprite1',
+          variables: {},
+          blocks: {
+            hat: {
+              opcode: 'event_whenflagclicked',
+              next: 'forever1',
+              parent: null,
+              inputs: {},
+              fields: {},
+              shadow: false,
+              topLevel: true,
+            },
+            forever1: {
+              opcode: 'control_forever',
+              next: null,
+              parent: 'hat',
+              inputs: { SUBSTACK: [2, 'stop1'] },
+              fields: {},
+              shadow: false,
+              topLevel: false,
+            },
+            stop1: {
+              opcode: 'control_stop',
+              next: null,
+              parent: 'forever1',
+              inputs: {},
+              fields: { STOP_OPTION: ['all', null] },
+              shadow: false,
+              topLevel: false,
+            },
+          },
+        },
+      ],
+    };
+
+    const imported = convertSb3TargetToWorkspace(project, 0);
+    const ws = new Blockly.Workspace();
+    Blockly.serialization.workspaces.load(imported.workspaceState, ws);
+    const transpiled = generateArduinoCode(ws);
+    ws.dispose();
+
+    expect(transpiled.code).toContain('while (true) { delay(100); } // 停止執行程式');
+    expect(transpiled.code).not.toContain('\n  break;');
+  });
 });

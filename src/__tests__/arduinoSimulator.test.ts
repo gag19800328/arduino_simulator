@@ -95,4 +95,75 @@ describe('ArduinoSimulator', () => {
     expect(snap.variables[distId].value).toBe(50);
     expect(snap.buzzer?.active).toBe(false);
   });
+
+  it('BUG-02 & BUG-03 & BUG-04: matches Arduino C++ for 1/2 delay, repeat 2.5, and control_stop', () => {
+    const state = {
+      variables: [{ name: 'hits', id: 'v_hits' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'scratch_when_flag_clicked',
+            next: {
+              block: {
+                type: 'control_wait_sec',
+                inputs: {
+                  DURATION: {
+                    block: {
+                      type: 'op_arithmetic',
+                      fields: { OP: '/' },
+                      inputs: {
+                        A: { block: { type: 'op_number', fields: { NUM: 1 } } },
+                        B: { block: { type: 'op_number', fields: { NUM: 2 } } },
+                      },
+                    },
+                  },
+                },
+                next: {
+                  block: {
+                    type: 'control_repeat',
+                    inputs: {
+                      TIMES: { block: { type: 'op_number', fields: { NUM: 2.5 } } },
+                      BODY: {
+                        block: {
+                          type: 'math_change',
+                          fields: { VAR: { id: 'v_hits' } },
+                          inputs: { DELTA: { block: { type: 'op_number', fields: { NUM: 1 } } } },
+                        },
+                      },
+                    },
+                    next: {
+                      block: {
+                        type: 'control_forever',
+                        inputs: {
+                          BODY: { block: { type: 'control_stop' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const { sim } = createSimFromState(state);
+    // Step 1: wait 1 / 2 sec -> 500 ms
+    const s1 = sim.step();
+    expect(s1.suggestedDelayMs).toBe(500);
+
+    // Repeat 2.5 -> executes exactly 2 iterations (4 steps: repeat header + change x 2)
+    sim.step();
+    sim.step();
+    sim.step();
+    const afterRepeat = sim.step();
+    expect(afterRepeat.variables.v_hits.value).toBe(2);
+
+    // Enters loop() -> hits control_stop -> next step finishes cleanly
+    sim.step();
+    const finished = sim.step();
+    expect(finished.phase).toBe('finished');
+  });
 });

@@ -214,4 +214,167 @@ describe('generateArduinoCode', () => {
     expect(constrainBlock.getStyleName()).toBe('operators_blocks');
     ws.dispose();
   });
+
+  it('BUG-02: emits floating-point division for integer literals and variables', () => {
+    const state = {
+      variables: [{ name: 'x', id: 'v_x' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'control_wait_sec',
+                inputs: {
+                  DURATION: {
+                    block: {
+                      type: 'op_arithmetic',
+                      fields: { OP: '/' },
+                      inputs: {
+                        A: { block: { type: 'op_number', fields: { NUM: 1 } } },
+                        B: { block: { type: 'op_number', fields: { NUM: 2 } } },
+                      },
+                    },
+                  },
+                },
+                next: {
+                  block: {
+                    type: 'serial_println',
+                    inputs: {
+                      TEXT: {
+                        block: {
+                          type: 'op_arithmetic',
+                          fields: { OP: '/' },
+                          inputs: {
+                            A: { block: { type: 'variables_get', fields: { VAR: { id: 'v_x' } } } },
+                            B: { block: { type: 'op_number', fields: { NUM: 2 } } },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.code).toContain('delay((unsigned long)(((1.0 / 2)) * 1000));');
+    expect(result.code).not.toContain('(1 / 2)');
+    expect(result.code).toContain('Serial.println(((float)(x) / (2)));');
+  });
+
+  it('BUG-03: distinguishes inner-loop break, top-level loop return, and control_stop', () => {
+    // 1. break directly inside hoisted forever (loop()) -> return; (valid C++!)
+    const topBreak = transpileFromState({
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'scratch_when_flag_clicked',
+            next: {
+              block: {
+                type: 'control_forever',
+                inputs: {
+                  BODY: { block: { type: 'control_break' } },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(topBreak.code).toContain('return; // 結束本次 loop()');
+    expect(topBreak.code).not.toContain('\n  break;');
+    expect(topBreak.diagnostics.some((d) => d.severity === 'warning')).toBe(true);
+
+    // 2. break inside inner repeat loop -> break; (valid C++!)
+    const innerBreak = transpileFromState({
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_loop',
+            next: {
+              block: {
+                type: 'control_repeat',
+                inputs: {
+                  TIMES: { block: { type: 'op_number', fields: { NUM: 5 } } },
+                  BODY: { block: { type: 'control_break' } },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(innerBreak.code).toContain('for (int i = 0; i < 5; i++) {\n    break;\n  }');
+    expect(innerBreak.diagnostics).toHaveLength(0);
+
+    // 3. control_stop -> halting loop
+    const stopAll = transpileFromState({
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_loop',
+            next: { block: { type: 'control_stop' } },
+          },
+        ],
+      },
+    });
+    expect(stopAll.code).toContain('while (true) { delay(100); } // 停止執行程式');
+  });
+
+  it('BUG-04: floors decimal repeat counts and snapshots dynamic repeat counts once', () => {
+    const state = {
+      variables: [{ name: 'n', id: 'v_n' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'control_repeat',
+                inputs: {
+                  TIMES: { block: { type: 'op_number', fields: { NUM: 2.5 } } },
+                  BODY: {
+                    block: {
+                      type: 'control_wait_ms',
+                      inputs: { MS: { block: { type: 'op_number', fields: { NUM: 1 } } } },
+                    },
+                  },
+                },
+                next: {
+                  block: {
+                    type: 'control_repeat',
+                    inputs: {
+                      TIMES: { block: { type: 'variables_get', fields: { VAR: { id: 'v_n' } } } },
+                      BODY: {
+                        block: {
+                          type: 'math_change',
+                          fields: { VAR: { id: 'v_n' } },
+                          inputs: { DELTA: { block: { type: 'op_number', fields: { NUM: 1 } } } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.code).toContain('for (int i = 0; i < 2; i++) {');
+    expect(result.code).not.toContain('i < 2.5');
+    expect(result.code).toContain('for (int i = 0, _n_i = (int)floor(n); i < _n_i; i++) {');
+  });
 });
