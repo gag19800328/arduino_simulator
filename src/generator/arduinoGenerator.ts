@@ -628,13 +628,28 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       return `${cName}(${args.join(', ')});`;
     }
 
-    case 'procedures_ifreturn': {
+    case 'procedures_ifreturn_void': {
       const cond = generateValue(block.getInputTargetBlock('CONDITION'), ctx, 'false');
-      if (block.getInput('VALUE')) {
-        const retVal = generateValue(block.getInputTargetBlock('VALUE'), ctx, '0');
-        return `if (${cond}) {\n  return ${retVal};\n}`;
+      if (ctx.currentSection === 'value_fn') {
+        ctx.diagnostics.push({
+          severity: 'warning',
+          message: '「如果…立即返回」適用於無回傳函式；位於回傳函式內已補上預設回傳值，建議改用「如果…回傳」積木。',
+          blockId: block.id,
+        });
+        const fallback = ctx.currentReturnType === 'String' ? '""' : '0';
+        return `if (${cond}) {\n  return ${fallback};\n}`;
       }
       return `if (${cond}) {\n  return;\n}`;
+    }
+
+    case 'procedures_ifreturn': {
+      const cond = generateValue(block.getInputTargetBlock('CONDITION'), ctx, 'false');
+      // 無回傳函式（void）絕對不可產生 return 0;
+      if (ctx.currentSection !== 'value_fn' || !block.getInput('VALUE')) {
+        return `if (${cond}) {\n  return;\n}`;
+      }
+      const retVal = generateValue(block.getInputTargetBlock('VALUE'), ctx, '0');
+      return `if (${cond}) {\n  return ${retVal};\n}`;
     }
 
     case 'arduino_comment': {

@@ -337,4 +337,72 @@ describe('ArduinoSimulator', () => {
     expect(s1.variables.g_out.cType).toBe('float');
     expect(s1.variables.g_out.value).toBe(3.5);
   });
+
+  it('exits void function early on procedures_ifreturn_void without affecting caller', () => {
+    const state = {
+      variables: [
+        { name: 'x', id: 'p_x' },
+        { name: 'done', id: 'g_done' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defnoreturn',
+            fields: { NAME: 'maybeBlink' },
+            extraState: { params: [{ name: 'x', id: 'p_x' }] },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'procedures_ifreturn_void',
+                  inputs: {
+                    CONDITION: {
+                      block: {
+                        type: 'op_compare',
+                        fields: { OP: '<=' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+                          B: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                        },
+                      },
+                    },
+                  },
+                  next: {
+                    block: {
+                      type: 'arduino_builtin_led',
+                      fields: { STATE: 'HIGH' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          {
+            type: 'arduino_setup',
+            next: {
+              block: {
+                type: 'procedures_callnoreturn',
+                extraState: { name: 'maybeBlink', params: ['x'] },
+                inputs: { ARG0: { block: { type: 'op_number', fields: { NUM: 0 } } } },
+                next: {
+                  block: {
+                    type: 'variables_set',
+                    fields: { VAR: { id: 'g_done' } },
+                    inputs: { VALUE: { block: { type: 'op_number', fields: { NUM: 1 } } } },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const { sim } = createSimFromState(state);
+    sim.step(); // call maybeBlink(0)
+    sim.step(); // procedures_ifreturn_void -> true -> returns early, skipping LED HIGH
+    const s3 = sim.step(); // continues in setup(): done = 1
+    expect(s3.pins.LED_BUILTIN).toBeUndefined();
+    expect(s3.variables.g_done.value).toBe(1);
+  });
 });

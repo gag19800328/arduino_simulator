@@ -930,6 +930,19 @@ export class ArduinoSimulator {
         return;
       }
 
+      case 'procedures_ifreturn_void': {
+        const cond = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
+        if (cond) {
+          ctrl.returnFlag = true;
+          this.markStep(node.id, '條件成立，立即返回（return;）');
+          yield;
+        } else {
+          this.markStep(node.id, '條件不成立，繼續執行');
+          yield;
+        }
+        return;
+      }
+
       case 'procedures_ifreturn': {
         const cond = toBoolean(this.evalExpr(node.inputs.CONDITION ?? null));
         if (cond) {

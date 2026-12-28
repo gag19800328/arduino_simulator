@@ -523,4 +523,50 @@ describe('generateArduinoCode', () => {
     expect(globalsSection).not.toContain('avg');
     expect(result.variables.map((v) => v.name)).toEqual(['result']);
   });
+
+  it('generates bare if (...) { return; } without return 0 inside void functions', () => {
+    const state = {
+      variables: [{ name: 'x', id: 'p_x' }],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'procedures_defnoreturn',
+            fields: { NAME: 'checkPos' },
+            extraState: { params: [{ name: 'x', id: 'p_x' }] },
+            inputs: {
+              STACK: {
+                block: {
+                  type: 'procedures_ifreturn_void',
+                  inputs: {
+                    CONDITION: {
+                      block: {
+                        type: 'op_compare',
+                        fields: { OP: '<=' },
+                        inputs: {
+                          A: { block: { type: 'variables_get', fields: { VAR: { id: 'p_x' } } } },
+                          B: { block: { type: 'op_number', fields: { NUM: 0 } } },
+                        },
+                      },
+                    },
+                  },
+                  next: {
+                    block: {
+                      type: 'arduino_builtin_led',
+                      fields: { STATE: 'HIGH' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const result = transpileFromState(state);
+    expect(result.code).toContain('void checkPos(float x) {');
+    expect(result.code).toContain('if ((x <= 0)) {\n    return;\n  }');
+    expect(result.code).not.toContain('return 0');
+  });
 });

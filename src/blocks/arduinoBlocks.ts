@@ -629,8 +629,24 @@ export function registerArduinoBlocks(): void {
     },
 
     // ===========================
-    // 7. 函式區域變數 (Local Variable)
+    // 7. 函式輔助積木 (Procedure Helpers & Local Variable)
     // ===========================
+    {
+      type: 'procedures_ifreturn_void',
+      message0: '如果 %1 立即返回',
+      args0: [
+        {
+          type: 'input_value',
+          name: 'CONDITION',
+          check: 'Boolean',
+        },
+      ],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'procedure_blocks',
+      tooltip: '在無回傳函式（void）中使用：條件成立時立即結束函式（轉譯為 if (...) { return; }）',
+    },
     {
       type: 'local_var_declare',
       message0: '區域變數 %1 %2 設為 %3',

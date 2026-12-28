@@ -128,6 +128,11 @@ function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
       if (type === 'procedures_defreturn') {
         appendNumberShadow(el, 'RETURN', 0);
       } else if (type === 'procedures_ifreturn') {
+        // 先放「如果…立即返回」（適用無回傳函式），再放「如果…回傳 (0)」（適用回傳函式）
+        const voidReturnBlock = Blockly.utils.xml.createElement('block');
+        voidReturnBlock.setAttribute('type', 'procedures_ifreturn_void');
+        voidReturnBlock.setAttribute('gap', '10');
+        result.push(voidReturnBlock);
         appendNumberShadow(el, 'VALUE', 0);
       } else if (type === 'procedures_callnoreturn' || type === 'procedures_callreturn') {
         appendLocalVarItems();
