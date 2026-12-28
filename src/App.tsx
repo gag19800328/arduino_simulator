@@ -3,6 +3,7 @@ import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/Bloc
 import { CodePanel } from './components/CodePanel';
 import { HeaderBar } from './components/HeaderBar';
 import { Sb3ImportModal } from './components/Sb3ImportModal';
+import { WaveformWindow } from './components/WaveformWindow';
 import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
@@ -96,6 +97,7 @@ export const App: React.FC = () => {
   const [extraNotes, setExtraNotes] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
+  const [waveformOpen, setWaveformOpen] = useState<boolean>(false);
   const [leftPercent, setLeftPercent] = useState<number>(58);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
 
@@ -280,6 +282,8 @@ export const App: React.FC = () => {
         onOpenProjectFile={handleOpenProjectFile}
         onSaveProject={handleSaveProject}
         onClearWorkspace={handleClearWorkspace}
+        waveformOpen={waveformOpen}
+        onToggleWaveform={() => setWaveformOpen((o) => !o)}
       />
 
       <main className="main-split" ref={splitContainerRef}>
@@ -323,6 +327,14 @@ export const App: React.FC = () => {
           onCancel={() => setPendingSb3(null)}
         />
       )}
+
+      <WaveformWindow
+        open={waveformOpen}
+        onClose={() => setWaveformOpen(false)}
+        simulator={simulator}
+        usedPins={transpileResult.stats.usedPins}
+        variables={transpileResult.variables}
+      />
 
       {toast && (
         <div className="toast-banner" role="status">

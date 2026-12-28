@@ -177,6 +177,13 @@ body,
   background: #fbbf24;
 }
 
+.header-btn.waveform-toggle.active {
+  background: #0ea5e9;
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.35);
+}
+
 .header-btn.danger:hover {
   background: rgba(239, 68, 68, 0.85);
   border-color: #f87171;
@@ -1439,6 +1446,205 @@ body,
   font-weight: 700;
   color: #64748b;
   margin-bottom: 4px;
+}
+
+/* Floating Waveform Window */
+.waveform-window {
+  position: fixed;
+  z-index: 45;
+  background: #0b1220;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(2, 6, 23, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #e2e8f0;
+}
+
+.waveform-titlebar {
+  height: 38px;
+  background: linear-gradient(180deg, #162338 0%, #111c30 100%);
+  border-bottom: 1px solid #243248;
+  padding: 0 8px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.waveform-titlebar:active {
+  cursor: grabbing;
+}
+
+.waveform-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.waveform-sample-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.14);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.waveform-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.waveform-points-select {
+  background: #020617;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 2px 5px;
+  margin: 0 2px;
+  outline: none;
+}
+
+.waveform-channels-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  max-height: 92px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.waveform-no-channels {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.waveform-ch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #060c18;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.waveform-ch-pill.disabled {
+  opacity: 0.55;
+}
+
+.waveform-ch-pill input[type='checkbox'] {
+  margin: 0;
+  cursor: pointer;
+  accent-color: #38bdf8;
+}
+
+.waveform-color-input {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.waveform-color-input::-webkit-color-swatch-wrapper {
+  padding: 1px;
+}
+
+.waveform-color-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
+.waveform-ch-label {
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.waveform-ch-val {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-weight: 700;
+  min-width: 28px;
+  text-align: right;
+}
+
+.waveform-canvas-wrap {
+  flex: 1;
+  min-height: 140px;
+  position: relative;
+  background: #060c18;
+  overflow: hidden;
+}
+
+.waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.waveform-tooltip {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid #334155;
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 11px;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.waveform-tooltip-head {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  color: #fde047;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.waveform-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.waveform-tooltip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.waveform-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, #475569 50%, #475569 65%, transparent 65%, transparent 78%, #64748b 78%);
 }
 
 /* Diagnostics Bar */

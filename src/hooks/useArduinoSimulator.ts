@@ -6,6 +6,9 @@ import {
   type SimSensorInputs,
   type SimSnapshot,
 } from '../simulator/arduinoSimulator';
+import { extractWaveformSample, type WaveformSample } from '../utils/waveformUtils';
+
+const MAX_WAVEFORM_SAMPLES = 400;
 
 export type SimSpeed = 'slow' | 'normal' | 'fast';
 
@@ -41,6 +44,7 @@ export function useArduinoSimulator(
   const speedRef = useRef<SimSpeed>('normal');
 
   const [snapshot, setSnapshot] = useState<SimSnapshot>(EMPTY_SNAPSHOT);
+  const [waveformSamples, setWaveformSamples] = useState<WaveformSample[]>([]);
   const [speed, setSpeedState] = useState<SimSpeed>('normal');
   const [watchedVarIds, setWatchedVarIds] = useState<string[]>([]);
   const [sensors, setSensors] = useState<SimSensorInputs>({
@@ -78,6 +82,19 @@ export function useArduinoSimulator(
     return sim;
   }, [extractProgram]);
 
+  const recordSample = useCallback((snap: SimSnapshot) => {
+    if (snap.stepCount <= 0) return;
+    const sample = extractWaveformSample(snap);
+    setWaveformSamples((prev) => {
+      const next = [...prev, sample];
+      return next.length > MAX_WAVEFORM_SAMPLES ? next.slice(next.length - MAX_WAVEFORM_SAMPLES) : next;
+    });
+  }, []);
+
+  const clearWaveform = useCallback(() => {
+    setWaveformSamples([]);
+  }, []);
+
   const scheduleNextTick = useCallback(
     (delayHintMs: number) => {
       clearTimer();
@@ -91,6 +108,7 @@ export function useArduinoSimulator(
       timerRef.current = window.setTimeout(() => {
         if (!runningRef.current || !simRef.current) return;
         const nextSnap = simRef.current.step();
+        recordSample(nextSnap);
         if (nextSnap.phase === 'finished') {
           runningRef.current = false;
           clearTimer();
@@ -102,7 +120,7 @@ export function useArduinoSimulator(
         scheduleNextTick(runningSnap.suggestedDelayMs);
       }, waitMs);
     },
-    [clearTimer],
+    [clearTimer, recordSample],
   );
 
   const run = useCallback(() => {
@@ -111,8 +129,8 @@ export function useArduinoSimulator(
     if (!sim) return;
 
     runningRef.current = true;
-    // Execute the first step immediately so the user sees instant visual highlight feedback
     const firstSnap = sim.step();
+    recordSample(firstSnap);
     if (firstSnap.phase === 'finished') {
       runningRef.current = false;
       setSnapshot(firstSnap);
@@ -121,7 +139,7 @@ export function useArduinoSimulator(
     const runningSnap = sim.setPhase('running');
     setSnapshot(runningSnap);
     scheduleNextTick(runningSnap.suggestedDelayMs);
-  }, [ensureSimulator, scheduleNextTick]);
+  }, [ensureSimulator, recordSample, scheduleNextTick]);
 
   const pause = useCallback(() => {
     runningRef.current = false;
@@ -137,18 +155,20 @@ export function useArduinoSimulator(
     const sim = ensureSimulator();
     if (!sim) return;
     const nextSnap = sim.step();
+    recordSample(nextSnap);
     if (nextSnap.phase !== 'finished') {
       setSnapshot(sim.setPhase('paused'));
     } else {
       setSnapshot(nextSnap);
     }
-  }, [clearTimer, ensureSimulator]);
+  }, [clearTimer, ensureSimulator, recordSample]);
 
   const stop = useCallback(() => {
     runningRef.current = false;
     clearTimer();
     simRef.current = null;
     setSnapshot(EMPTY_SNAPSHOT);
+    setWaveformSamples([]);
   }, [clearTimer]);
 
   const setSpeed = useCallback((nextSpeed: SimSpeed) => {
@@ -199,6 +219,8 @@ export function useArduinoSimulator(
 
   return {
     snapshot,
+    waveformSamples,
+    clearWaveform,
     speed,
     setSpeed,
     run,
