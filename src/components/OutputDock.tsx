@@ -1,0 +1,472 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowDownToLine,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Loader2,
+  Plug,
+  Send,
+  Trash2,
+  Unplug,
+} from 'lucide-react';
+import {
+  SERIAL_BAUD_RATES,
+  SERIAL_LINE_ENDINGS,
+  type SerialLineEnding,
+} from '../services/arduinoCli';
+import type { BuildRun } from '../hooks/useArduinoBuild';
+import type { useSerialMonitor } from '../hooks/useSerialMonitor';
+import { formatSerialTimestamp } from '../utils/serialFormat';
+
+type SerialMonitorState = ReturnType<typeof useSerialMonitor>;
+type DockTab = 'output' | 'serial';
+
+const STORAGE_DOCK_HEIGHT = 'arduino_scratch_dock_height_v1';
+const MIN_DOCK_HEIGHT = 130;
+const DEFAULT_DOCK_HEIGHT = 230;
+
+function readInitialHeight(): number {
+  try {
+    const val = Number(localStorage.getItem(STORAGE_DOCK_HEIGHT));
+    if (Number.isFinite(val) && val >= MIN_DOCK_HEIGHT && val <= 700) return val;
+  } catch {
+    // ignore
+  }
+  return DEFAULT_DOCK_HEIGHT;
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
+  }
+}
+
+interface OutputDockProps {
+  run: BuildRun | null;
+  onClearBuild: () => void;
+  serial: SerialMonitorState;
+  selectedPort: string;
+  selectedBoardLabel: string;
+  cliAvailable: boolean;
+}
+
+export const OutputDock: React.FC<OutputDockProps> = ({
+  run,
+  onClearBuild,
+  serial,
+  selectedPort,
+  selectedBoardLabel,
+  cliAvailable,
+}) => {
+  const [activeTab, setActiveTab] = useState<DockTab>('output');
+  const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [height, setHeight] = useState<number>(readInitialHeight);
+  const [isResizing, setIsResizing] = useState<boolean>(false);
+  const [elapsed, setElapsed] = useState<number>(0);
+  const [inputText, setInputText] = useState<string>('');
+  const [copiedSerial, setCopiedSerial] = useState<boolean>(false);
+
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const outputBodyRef = useRef<HTMLPreElement | null>(null);
+  const serialLogRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ y: number; startHeight: number } | null>(null);
+
+  // 啟動驗證或上傳時自動展開並切至「輸出」分頁
+  useEffect(() => {
+    if (!run?.running) return;
+    setActiveTab('output');
+    setCollapsed(false);
+    setElapsed(0);
+    const timer = window.setInterval(() => {
+      setElapsed(Math.round((Date.now() - run.startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [run?.running, run?.startedAt]);
+
+  // 編譯輸出捲動至底部
+  useEffect(() => {
+    if (outputBodyRef.current) {
+      outputBodyRef.current.scrollTop = outputBodyRef.current.scrollHeight;
+    }
+  }, [run?.result]);
+
+  // 序列埠自動捲動
+  useEffect(() => {
+    if (serial.autoScroll && activeTab === 'serial' && !collapsed && serialLogRef.current) {
+      serialLogRef.current.scrollTop = serialLogRef.current.scrollHeight;
+    }
+  }, [serial.lines, serial.autoScroll, serial.showTimestamp, activeTab, collapsed]);
+
+  // 上下拖曳調整高度
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const start = dragStartRef.current;
+      const dock = dockRef.current;
+      if (!start || !dock) return;
+      const parentHeight = dock.parentElement?.clientHeight ?? 700;
+      const maxHeight = Math.max(MIN_DOCK_HEIGHT + 60, Math.floor(parentHeight * 0.72));
+      const deltaY = start.y - e.clientY;
+      const nextHeight = Math.min(maxHeight, Math.max(MIN_DOCK_HEIGHT, start.startHeight + deltaY));
+      setHeight(nextHeight);
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      dragStartRef.current = null;
+      setHeight((current) => {
+        try {
+          localStorage.setItem(STORAGE_DOCK_HEIGHT, String(Math.round(current)));
+        } catch {
+          // ignore
+        }
+        return current;
+      });
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (collapsed) {
+      setCollapsed(false);
+    }
+    dragStartRef.current = { y: e.clientY, startHeight: height };
+    setIsResizing(true);
+  };
+
+  const handleSelectTab = (tab: DockTab) => {
+    setActiveTab(tab);
+    if (collapsed) {
+      setCollapsed(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if (!serial.status.connected) return;
+    const ok = await serial.send(inputText);
+    if (ok) {
+      setInputText('');
+    }
+  };
+
+  const handleCopySerial = async () => {
+    const text = serial.getCopyText();
+    if (!text) return;
+    await copyTextToClipboard(text);
+    setCopiedSerial(true);
+    window.setTimeout(() => setCopiedSerial(false), 1600);
+  };
+
+  // 編譯狀態標籤
+  let buildTone: 'idle' | 'running' | 'success' | 'error' = 'idle';
+  let buildHeadline = '尚未執行驗證或上傳';
+  if (run) {
+    const actionLabel = run.action === 'upload' ? '上傳' : '驗證';
+    if (run.running) {
+      buildTone = 'running';
+      buildHeadline = `${actionLabel}中…（${elapsed} 秒）`;
+    } else if (run.result?.success) {
+      buildTone = 'success';
+      buildHeadline = `${actionLabel}成功（${(run.result.durationMs / 1000).toFixed(1)} 秒）`;
+    } else {
+      buildTone = 'error';
+      const count = run.result?.errors.length ?? 0;
+      buildHeadline = `${actionLabel}失敗${count > 0 ? `：${count} 個錯誤` : ''}`;
+    }
+  }
+
+  const activePortLabel = serial.status.connected
+    ? serial.status.port
+    : selectedPort || '未選擇連接埠';
+
+  return (
+    <div
+      ref={dockRef}
+      className={`output-dock ${collapsed ? 'collapsed' : ''} ${isResizing ? 'resizing' : ''}`}
+      style={collapsed ? undefined : { height: `${height}px` }}
+      aria-label="輸出與序列埠監控區"
+    >
+      <div
+        className={`dock-resizer ${isResizing ? 'dragging' : ''}`}
+        onMouseDown={startResize}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="上下拖曳調整輸出區高度"
+        title="上下拖曳調整大小"
+      />
+
+      <div className="dock-header">
+        <div className="dock-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'output'}
+            className={`dock-tab ${activeTab === 'output' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('output')}
+          >
+            <span className={`dock-status-dot ${buildTone}`} />
+            輸出
+            {run && (
+              <span className={`dock-tab-badge ${buildTone}`}>
+                {run.running
+                  ? `${elapsed}s`
+                  : run.result?.success
+                    ? '成功'
+                    : '失敗'}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'serial'}
+            className={`dock-tab ${activeTab === 'serial' ? 'active' : ''}`}
+            onClick={() => handleSelectTab('serial')}
+          >
+            <span
+              className={`dock-status-dot ${serial.status.connected ? 'connected' : 'idle'}`}
+            />
+            序列埠監控窗
+            {serial.status.connected && (
+              <span className="dock-tab-badge connected">
+                {serial.status.port}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="dock-header-tools">
+          {activeTab === 'serial' && (
+            <>
+              <button
+                type="button"
+                className={`dock-icon-btn ${serial.autoScroll ? 'active' : ''}`}
+                onClick={serial.toggleAutoScroll}
+                title={serial.autoScroll ? '自動捲動：開啟' : '自動捲動：關閉'}
+                aria-label="切換自動捲動"
+                aria-pressed={serial.autoScroll}
+              >
+                <ArrowDownToLine size={14} />
+              </button>
+
+              <button
+                type="button"
+                className={`dock-icon-btn ${serial.showTimestamp ? 'active' : ''}`}
+                onClick={serial.toggleShowTimestamp}
+                title={serial.showTimestamp ? '時間戳記：開啟' : '時間戳記：關閉'}
+                aria-label="切換時間戳記"
+                aria-pressed={serial.showTimestamp}
+              >
+                <Clock size={14} />
+              </button>
+
+              <button
+                type="button"
+                className="dock-icon-btn"
+                onClick={serial.clear}
+                title="清除序列埠資料"
+                aria-label="清除序列埠資料"
+              >
+                <Trash2 size={14} />
+              </button>
+
+              <button
+                type="button"
+                className={`dock-icon-btn ${copiedSerial ? 'copied' : ''}`}
+                onClick={() => void handleCopySerial()}
+                disabled={serial.lines.length === 0}
+                title={copiedSerial ? '已複製整個序列埠訊息' : '複製整個序列埠訊息'}
+                aria-label="複製整個序列埠訊息"
+              >
+                {copiedSerial ? <Check size={14} /> : <Copy size={14} />}
+              </button>
+            </>
+          )}
+
+          {activeTab === 'output' && run && !run.running && (
+            <button
+              type="button"
+              className="dock-icon-btn"
+              onClick={onClearBuild}
+              title="清除輸出"
+              aria-label="清除輸出"
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="dock-icon-btn"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? '展開輸出區' : '縮小／收合輸出區'}
+            aria-label={collapsed ? '展開輸出區' : '縮小輸出區'}
+          >
+            {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+        </div>
+      </div>
+
+      {!collapsed && activeTab === 'output' && (
+        <div className="dock-panel output-tab-panel" role="tabpanel" aria-live="polite">
+          <div className={`output-status-line ${buildTone}`}>
+            <span className={`dock-status-dot ${buildTone}`} />
+            <span>{buildHeadline}</span>
+          </div>
+          <pre ref={outputBodyRef} className="build-console-body">
+            {!run
+              ? '點擊上方「驗證」或「上傳」按鈕，即可在此檢視 Arduino CLI 編譯與上傳結果。'
+              : run.running
+                ? run.action === 'upload'
+                  ? '正在編譯並上傳到開發板，請勿拔除 USB 連接線…'
+                  : '正在使用 Arduino CLI 編譯程式碼…'
+                : run.result?.output}
+          </pre>
+        </div>
+      )}
+
+      {!collapsed && activeTab === 'serial' && (
+        <div className="dock-panel serial-tab-panel" role="tabpanel">
+          <div className="serial-controls-row">
+            <button
+              type="button"
+              className="serial-btn connect"
+              onClick={() => void serial.connect()}
+              disabled={!cliAvailable || !selectedPort || serial.status.connected || serial.connecting}
+              title={
+                !cliAvailable
+                  ? '需要單機版環境才可使用序列埠'
+                  : !selectedPort
+                    ? '請先在上方選擇 COM Port'
+                    : `連接 ${selectedPort}（${serial.baudRate} 鮑率）`
+              }
+            >
+              {serial.connecting && !serial.status.connected ? (
+                <Loader2 size={13} className="spin" />
+              ) : (
+                <Plug size={13} />
+              )}
+              連接
+            </button>
+
+            <button
+              type="button"
+              className="serial-btn disconnect"
+              onClick={() => void serial.disconnect()}
+              disabled={!serial.status.connected || serial.connecting}
+              title="斷開序列埠連線"
+            >
+              <Unplug size={13} />
+              斷開
+            </button>
+
+            <input
+              type="text"
+              className="serial-input"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              disabled={!serial.status.connected}
+              placeholder={
+                serial.status.connected
+                  ? `訊息（按 Enter 鍵將訊息發送到 ${activePortLabel} 上的 ${selectedBoardLabel}）`
+                  : `請先點擊「連接」開啟 ${activePortLabel}`
+              }
+              aria-label="傳送序列埠訊息"
+            />
+
+            <button
+              type="button"
+              className="serial-btn send"
+              onClick={() => void handleSend()}
+              disabled={!serial.status.connected}
+              title="傳送訊息"
+              aria-label="傳送訊息"
+            >
+              <Send size={13} />
+            </button>
+
+            <select
+              className="serial-select eol"
+              value={serial.lineEnding}
+              onChange={(e) => serial.setLineEnding(e.target.value as SerialLineEnding)}
+              aria-label="斷行字元"
+              title="斷行字元"
+            >
+              {SERIAL_LINE_ENDINGS.map((eol) => (
+                <option key={eol.id} value={eol.id}>
+                  {eol.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="serial-select baud"
+              value={serial.baudRate}
+              onChange={(e) => void serial.setBaudRate(Number(e.target.value))}
+              aria-label="鮑率"
+              title="鮑率"
+            >
+              {SERIAL_BAUD_RATES.map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate} 鮑率
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {(serial.error || serial.status.message) && (
+            <div className={`serial-status-strip ${serial.error ? 'error' : ''}`}>
+              {serial.error || serial.status.message}
+            </div>
+          )}
+
+          <div ref={serialLogRef} className="serial-log-view" role="log" aria-live="off">
+            {serial.lines.length === 0 ? (
+              <div className="serial-empty-hint">
+                {serial.status.connected
+                  ? `已連接 ${serial.status.port}（${serial.status.baudRate} 鮑率），等待開發板送出資料…`
+                  : '尚未收到序列埠資料。選擇上方連接埠與鮑率後，按「連接」即可即時監控輸出。'}
+              </div>
+            ) : (
+              serial.lines.map((line) => (
+                <div key={line.id} className="serial-log-line">
+                  {serial.showTimestamp && (
+                    <span className="serial-ts">
+                      {formatSerialTimestamp(line.ts)} -&gt;{' '}
+                    </span>
+                  )}
+                  <span className="serial-text">{line.text}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

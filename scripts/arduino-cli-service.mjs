@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 const FQBN_RE = /^[\w.-]+:[\w.-]+:[\w.-]+(:[\w=,.-]+)?$/;
 const PORT_RE = /^[\w./\\:-]{1,128}$/;
@@ -72,6 +73,222 @@ export function createArduinoService({ projectRoot }) {
   const sketchFile = path.join(sketchDir, 'sketch.ino');
 
   let busy = false;
+
+  // ===========================
+  // 序列埠監控窗（透過 arduino-cli monitor + SSE）
+  // ===========================
+  const sseClients = new Set();
+  let serialProc = null;
+  let serialState = {
+    connected: false,
+    port: '',
+    baudRate: 9600,
+    message: '',
+  };
+
+  function broadcastSse(event, payload) {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+
+  function broadcastSerialStatus(next) {
+    serialState = { ...serialState, ...next };
+    broadcastSse('status', serialState);
+  }
+
+  function attachSerialStream(req, res) {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders?.();
+    sseClients.add(res);
+    res.write(`event: status\ndata: ${JSON.stringify(serialState)}\n\n`);
+
+    const ping = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(ping);
+        sseClients.delete(res);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(ping);
+      sseClients.delete(res);
+    });
+  }
+
+  async function disconnectSerial(reason = '已斷開序列埠連線') {
+    const proc = serialProc;
+    serialProc = null;
+    if (!proc) {
+      broadcastSerialStatus({ connected: false, message: reason });
+      return { ok: true, status: serialState };
+    }
+
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const timer = setTimeout(done, 1500);
+      proc.once('close', () => {
+        clearTimeout(timer);
+        done();
+      });
+      try {
+        proc.kill();
+      } catch {
+        clearTimeout(timer);
+        done();
+      }
+    });
+
+    broadcastSerialStatus({ connected: false, message: reason });
+    return { ok: true, status: serialState };
+  }
+
+  async function connectSerial({ port, baudRate }) {
+    if (typeof port !== 'string' || !PORT_RE.test(port)) {
+      return { ok: false, error: '請先選擇有效的連接埠（COM Port）。' };
+    }
+    const baud = Number(baudRate);
+    if (!Number.isInteger(baud) || baud < 300 || baud > 2000000) {
+      return { ok: false, error: `無效的鮑率：${baudRate}` };
+    }
+
+    // 若原本已連線，先安全關閉舊連線
+    if (serialProc) {
+      await disconnectSerial('切換連線中…');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    const args = [
+      'monitor',
+      '-p',
+      port,
+      '-c',
+      `baudrate=${baud}`,
+      '-q',
+      '--raw',
+      '--no-color',
+    ];
+
+    let child;
+    try {
+      child = spawn(resolveCli(), args, {
+        env: cliEnv(),
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const msg = `無法啟動序列埠監控：${err?.message || err}`;
+      broadcastSerialStatus({ connected: false, port, baudRate: baud, message: msg });
+      return { ok: false, error: msg };
+    }
+
+    serialProc = child;
+    const stdoutDecoder = new StringDecoder('utf8');
+    let stderrBuf = '';
+
+    child.stdout.on('data', (chunk) => {
+      const text = stdoutDecoder.write(chunk);
+      if (text) {
+        broadcastSse('data', { text, ts: Date.now() });
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      if (serialProc === child) serialProc = null;
+      broadcastSerialStatus({
+        connected: false,
+        port,
+        baudRate: baud,
+        message: `序列埠錯誤：${err.message}`,
+      });
+    });
+
+    child.on('close', (code) => {
+      const tail = stdoutDecoder.end();
+      if (tail) {
+        broadcastSse('data', { text: tail, ts: Date.now() });
+      }
+      if (serialProc === child) {
+        serialProc = null;
+        const errMsg = cleanOutput(stderrBuf);
+        broadcastSerialStatus({
+          connected: false,
+          port,
+          baudRate: baud,
+          message: errMsg || (code ? `序列埠已中斷（結束碼 ${code}）` : '序列埠已斷開'),
+        });
+      }
+    });
+
+    // 短暫等待確認沒有立即因為連接埠被佔用而閃退
+    const earlyExit = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 350);
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stderr: cleanOutput(stderrBuf) });
+      });
+    });
+
+    if (earlyExit) {
+      const msg =
+        earlyExit.stderr ||
+        `無法開啟 ${port}（連接埠可能不存在或已被其他程式佔用）`;
+      broadcastSerialStatus({ connected: false, port, baudRate: baud, message: msg });
+      return { ok: false, error: msg };
+    }
+
+    broadcastSerialStatus({
+      connected: true,
+      port,
+      baudRate: baud,
+      message: `已連接 ${port}（${baud} 鮑率）`,
+    });
+    return { ok: true, status: serialState };
+  }
+
+  function sendSerial({ data }) {
+    if (!serialProc || !serialState.connected || !serialProc.stdin) {
+      return { ok: false, error: '序列埠尚未連接。' };
+    }
+    if (typeof data !== 'string') {
+      return { ok: false, error: '傳送內容必須為文字。' };
+    }
+    try {
+      serialProc.stdin.write(data, 'utf8');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: `傳送失敗：${err?.message || err}` };
+    }
+  }
+
+  process.once('exit', () => {
+    try {
+      serialProc?.kill();
+    } catch {
+      // ignore
+    }
+  });
 
   function resolveCli() {
     if (process.env.ARDUINO_CLI_PATH && fs.existsSync(process.env.ARDUINO_CLI_PATH)) {
@@ -240,6 +457,14 @@ export function createArduinoService({ projectRoot }) {
       return { success: false, output: '請先選擇要上傳的連接埠（COM Port）。', errors: [], durationMs: 0 };
     }
 
+    // 上傳前若序列埠監控窗佔用同一個 COM Port，先自動斷開以避免 Access Denied
+    let releasedSerialNote = '';
+    if (upload && serialProc && serialState.port.toLowerCase() === port.toLowerCase()) {
+      await disconnectSerial(`上傳至 ${port} 前已自動斷開序列埠`);
+      await new Promise((r) => setTimeout(r, 250));
+      releasedSerialNote = `[提示] 上傳前已自動斷開 ${port} 的序列埠監控連線。\n`;
+    }
+
     writeSketch(code);
     const args = [
       'compile',
@@ -254,7 +479,7 @@ export function createArduinoService({ projectRoot }) {
     args.push(sketchDir);
 
     const res = await run(args, upload ? 300000 : 180000);
-    const output = cleanOutput([res.stdout, res.stderr].filter(Boolean).join('\n'));
+    const output = releasedSerialNote + cleanOutput([res.stdout, res.stderr].filter(Boolean).join('\n'));
     return {
       success: res.code === 0,
       output: output || (res.code === 0 ? '完成。' : '執行失敗（沒有輸出訊息）。'),
@@ -297,6 +522,35 @@ export function createArduinoService({ projectRoot }) {
       }
       if (req.method === 'GET' && url === '/api/arduino/ports') {
         sendJson(res, 200, await listPorts());
+        return true;
+      }
+      if (req.method === 'GET' && url === '/api/arduino/serial/stream') {
+        attachSerialStream(req, res);
+        return true;
+      }
+      if (req.method === 'POST' && url === '/api/arduino/serial/connect') {
+        if (!String(req.headers['content-type'] || '').includes('application/json')) {
+          sendJson(res, 415, { error: '需要 application/json' });
+          return true;
+        }
+        const body = await readJsonBody(req);
+        const result = await connectSerial({ port: body.port, baudRate: body.baudRate });
+        sendJson(res, result.ok ? 200 : 400, result);
+        return true;
+      }
+      if (req.method === 'POST' && url === '/api/arduino/serial/disconnect') {
+        const result = await disconnectSerial('使用者已斷開序列埠連線');
+        sendJson(res, 200, result);
+        return true;
+      }
+      if (req.method === 'POST' && url === '/api/arduino/serial/send') {
+        if (!String(req.headers['content-type'] || '').includes('application/json')) {
+          sendJson(res, 415, { error: '需要 application/json' });
+          return true;
+        }
+        const body = await readJsonBody(req);
+        const result = sendSerial({ data: body.data });
+        sendJson(res, result.ok ? 200 : 400, result);
         return true;
       }
       if (req.method === 'POST' && (url === '/api/arduino/compile' || url === '/api/arduino/upload')) {

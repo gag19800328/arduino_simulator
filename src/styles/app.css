@@ -606,63 +606,172 @@ body,
   font-weight: 700;
 }
 
-/* Build output console */
-.build-console {
-  border-top: 2px solid #334155;
+/* Resizable Tabbed Output & Serial Monitor Dock */
+.output-dock {
   background: #0b1220;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  max-height: 38%;
+  min-height: 36px;
+  position: relative;
 }
 
-.build-console.success {
-  border-top-color: #10b981;
+.output-dock.collapsed {
+  height: auto !important;
 }
 
-.build-console.error {
-  border-top-color: #ef4444;
+.output-dock.resizing {
+  user-select: none;
 }
 
-.build-console.running {
-  border-top-color: #f59e0b;
+.dock-resizer {
+  height: 5px;
+  background: #1e293b;
+  border-top: 1px solid var(--border-dark);
+  cursor: ns-resize;
+  flex-shrink: 0;
+  transition: background 0.15s;
 }
 
-.build-console-header {
+.dock-resizer:hover,
+.dock-resizer.dragging {
+  background: var(--accent-blue);
+}
+
+.dock-header {
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 10px 5px 14px;
+  padding: 0 8px 0 6px;
   background: #111c30;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
-.build-console-title {
+.dock-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  gap: 2px;
+}
+
+.dock-tab {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  border-top: 2px solid transparent;
+  color: #94a3b8;
   font-size: 12px;
   font-weight: 700;
+  padding: 0 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, background 0.15s;
+}
+
+.dock-tab:hover {
   color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.08);
 }
 
-.build-dot {
-  width: 8px;
-  height: 8px;
+.dock-tab.active {
+  color: #f8fafc;
+  background: #0b1220;
+  border-top-color: #38bdf8;
+}
+
+.dock-status-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #94a3b8;
+  background: #475569;
+  flex-shrink: 0;
 }
 
-.build-console.success .build-dot {
+.dock-status-dot.success,
+.dock-status-dot.connected {
   background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.65);
 }
 
-.build-console.error .build-dot {
+.dock-status-dot.error {
   background: #ef4444;
 }
 
-.build-console.running .build-dot {
+.dock-status-dot.running {
   background: #f59e0b;
   animation: pulse 1s ease-in-out infinite;
+}
+
+.dock-tab-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.dock-tab-badge.success,
+.dock-tab-badge.connected {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+.dock-tab-badge.error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.dock-tab-badge.running {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.dock-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dock-icon-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.dock-icon-btn:hover:not(:disabled) {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+.dock-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dock-icon-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #38bdf8;
+}
+
+.dock-icon-btn.copied {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #34d399;
 }
 
 @keyframes pulse {
@@ -671,23 +780,41 @@ body,
   }
 }
 
-.build-console-actions {
+.dock-panel {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 2px;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.tool-icon-btn.dark {
-  width: 26px;
-  height: 26px;
-  color: #94a3b8;
+.output-status-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
 }
 
-.tool-icon-btn.dark:hover {
-  background: #334155;
-  color: #f8fafc;
+.output-status-line.success {
+  color: #6ee7b7;
+}
+
+.output-status-line.error {
+  color: #fca5a5;
+}
+
+.output-status-line.running {
+  color: #fcd34d;
 }
 
 .build-console-body {
+  flex: 1;
   margin: 0;
   padding: 8px 14px 12px;
   overflow: auto;
@@ -697,7 +824,140 @@ body,
   color: #cbd5e1;
   white-space: pre-wrap;
   word-break: break-word;
-  min-height: 60px;
+}
+
+/* Serial Monitor Tab */
+.serial-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.serial-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border-dark);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s, background 0.15s;
+}
+
+.serial-btn.connect {
+  background: #0d9488;
+  border-color: #14b8a6;
+}
+
+.serial-btn.disconnect {
+  background: #b91c1c;
+  border-color: #dc2626;
+}
+
+.serial-btn.send {
+  background: #1e293b;
+  padding: 5px 8px;
+}
+
+.serial-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.serial-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.serial-input {
+  flex: 1;
+  min-width: 120px;
+  background: #020617;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  color: #f8fafc;
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+}
+
+.serial-input:focus {
+  border-color: #38bdf8;
+}
+
+.serial-input:disabled {
+  opacity: 0.6;
+}
+
+.serial-select {
+  background: #020617;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  font-size: 12px;
+  padding: 4px 6px;
+  outline: none;
+}
+
+.serial-select.eol {
+  max-width: 118px;
+}
+
+.serial-select.baud {
+  max-width: 108px;
+}
+
+.serial-status-strip {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: #94a3b8;
+  background: #0c1626;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+
+.serial-status-strip.error {
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.35);
+}
+
+.serial-log-view {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 12px 12px;
+  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #e2e8f0;
+  background: #070d19;
+}
+
+.serial-empty-hint {
+  color: #64748b;
+  font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  font-size: 12px;
+}
+
+.serial-log-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.serial-ts {
+  color: #94a3b8;
+  user-select: text;
+}
+
+.serial-text {
+  color: #e2e8f0;
 }
 
 /* Diagnostics Bar */

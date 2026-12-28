@@ -12,9 +12,11 @@ import {
   Plus,
 } from 'lucide-react';
 import type { TranspileResult } from '../generator/arduinoGenerator';
+import { ARDUINO_BOARDS } from '../services/arduinoCli';
 import { useArduinoBuild } from '../hooks/useArduinoBuild';
+import { useSerialMonitor } from '../hooks/useSerialMonitor';
 import { ArduinoBuildBar } from './ArduinoBuildBar';
-import { BuildConsole } from './BuildConsole';
+import { OutputDock } from './OutputDock';
 
 hljs.registerLanguage('cpp', cpp);
 
@@ -34,6 +36,10 @@ export const CodePanel: React.FC<CodePanelProps> = ({
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState(13);
   const build = useArduinoBuild(transpileResult.code);
+  const cliAvailable = !!build.status?.available;
+  const serial = useSerialMonitor(build.port, cliAvailable);
+  const selectedBoardLabel =
+    ARDUINO_BOARDS.find((b) => b.fqbn === build.fqbn)?.label ?? 'Arduino';
 
   const highlightedLines = useMemo(() => {
     const rawLines = transpileResult.code.replace(/\n$/, '').split('\n');
@@ -187,7 +193,14 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         </div>
       )}
 
-      <BuildConsole run={build.run} onClear={build.clearRun} />
+      <OutputDock
+        run={build.run}
+        onClearBuild={build.clearRun}
+        serial={serial}
+        selectedPort={build.port}
+        selectedBoardLabel={selectedBoardLabel}
+        cliAvailable={cliAvailable}
+      />
     </section>
   );
 };
