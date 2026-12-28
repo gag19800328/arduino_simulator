@@ -184,6 +184,13 @@ body,
   box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.35);
 }
 
+.header-btn.circuit-toggle.active {
+  background: #059669;
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.35);
+}
+
 .header-btn.danger:hover {
   background: rgba(239, 68, 68, 0.85);
   border-color: #f87171;
@@ -1645,6 +1652,287 @@ body,
   height: 16px;
   cursor: nwse-resize;
   background: linear-gradient(135deg, transparent 50%, #475569 50%, #475569 65%, transparent 65%, transparent 78%, #64748b 78%);
+}
+
+/* Tinkercad-Style Floating Circuit Simulator Window */
+.circuit-window {
+  position: fixed;
+  z-index: 46;
+  background: #0b1220;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  box-shadow: 0 22px 54px rgba(2, 6, 23, 0.62);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #e2e8f0;
+}
+
+.circuit-titlebar {
+  height: 38px;
+  background: linear-gradient(180deg, #0d3a3c 0%, #0d2b30 100%);
+  border-bottom: 1px solid #1e4b52;
+  padding: 0 8px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.circuit-titlebar:active {
+  cursor: grabbing;
+}
+
+.circuit-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.circuit-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 7px 10px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  flex-shrink: 0;
+}
+
+.circuit-divider {
+  width: 1px;
+  height: 20px;
+  background: #334155;
+}
+
+.circuit-select {
+  background: #020617;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 4px 8px;
+  outline: none;
+  max-width: 210px;
+}
+
+.circuit-select.small {
+  max-width: 94px;
+  padding: 3px 6px;
+}
+
+.wire-color-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.circuit-mini-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-right: 2px;
+}
+
+.wire-color-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #334155;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.wire-color-swatch:hover {
+  transform: scale(1.15);
+}
+
+.wire-color-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #38bdf8;
+  transform: scale(1.12);
+}
+
+.circuit-sim-group,
+.circuit-props-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.circuit-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.circuit-tool-btn:hover {
+  background: #334155;
+}
+
+.circuit-tool-btn.danger:hover {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.circuit-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.circuit-palette {
+  width: 146px;
+  flex-shrink: 0;
+  background: #0c1526;
+  border-right: 1px solid #1e293b;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.circuit-palette-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  padding: 2px 4px;
+}
+
+.circuit-palette-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  background: #111c30;
+  color: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.circuit-palette-item:hover {
+  border-color: #34d399;
+  background: #15283f;
+}
+
+.palette-item-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.palette-item-desc {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.circuit-palette-tip {
+  margin-top: auto;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid #1e293b;
+  font-size: 10px;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+.circuit-canvas-wrap {
+  flex: 1;
+  position: relative;
+  overflow: auto;
+  background: #152033;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 12px;
+}
+
+.circuit-zoom-controls {
+  position: absolute;
+  right: 18px;
+  top: 14px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid #334155;
+  border-radius: 7px;
+  padding: 2px 5px;
+  height: fit-content;
+}
+
+.circuit-zoom-text {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+  min-width: 36px;
+  text-align: center;
+}
+
+.circuit-svg {
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: #101929;
+  border: 1px solid #243248;
+  display: block;
+}
+
+.circuit-component-group {
+  cursor: move;
+}
+
+.circuit-pin-dot {
+  cursor: crosshair;
+  transition: r 0.1s;
+}
+
+.circuit-wire-group {
+  cursor: pointer;
+}
+
+.circuit-statusbar {
+  height: 28px;
+  background: #0f172a;
+  border-top: 1px solid #1e293b;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.circuit-status-meta {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  color: #94a3b8;
+  white-space: nowrap;
 }
 
 /* Diagnostics Bar */

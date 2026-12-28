@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/BlocklyWorkspace';
+import { CircuitWindow } from './components/CircuitWindow';
 import { CodePanel } from './components/CodePanel';
 import { HeaderBar } from './components/HeaderBar';
 import { Sb3ImportModal } from './components/Sb3ImportModal';
 import { WaveformWindow } from './components/WaveformWindow';
+import { CIRCUIT_PRESETS } from './circuit/circuitPresets';
+import type { CircuitState } from './circuit/circuitTypes';
 import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
@@ -16,6 +19,36 @@ import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
 
 const STORAGE_KEY_STATE = 'arduino_scratch_workspace_v1';
 const STORAGE_KEY_NAME = 'arduino_scratch_project_name_v1';
+const STORAGE_KEY_CIRCUIT = 'arduino_scratch_circuit_v1';
+
+function cloneCircuitState(state: CircuitState): CircuitState {
+  return {
+    components: state.components.map((c) => ({ ...c })),
+    wires: state.wires.map((w) => ({
+      ...w,
+      from: { ...w.from },
+      to: { ...w.to },
+    })),
+  };
+}
+
+function loadInitialCircuitState(): CircuitState {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_CIRCUIT);
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<CircuitState>;
+      if (parsed && Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
+        return {
+          components: parsed.components,
+          wires: parsed.wires,
+        };
+      }
+    }
+  } catch {
+    // Ignore invalid localStorage payload
+  }
+  return cloneCircuitState(CIRCUIT_PRESETS[0].state);
+}
 
 interface PendingSb3Import {
   fileName: string;
@@ -89,7 +122,23 @@ export const App: React.FC = () => {
     [],
   );
 
-  const simulator = useArduinoSimulator(extractSimProgram, transpileResult.variables);
+  const [circuitState, setCircuitState] = useState<CircuitState>(loadInitialCircuitState);
+  const circuitStateRef = useRef<CircuitState>(circuitState);
+  circuitStateRef.current = circuitState;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CIRCUIT, JSON.stringify(circuitState));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [circuitState]);
+
+  const simulator = useArduinoSimulator(
+    extractSimProgram,
+    transpileResult.variables,
+    circuitStateRef,
+  );
   const stopSimRef = useRef(simulator.stop);
   stopSimRef.current = simulator.stop;
   const simPhaseRef = useRef(simulator.snapshot.phase);
@@ -98,6 +147,7 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
   const [waveformOpen, setWaveformOpen] = useState<boolean>(false);
+  const [circuitOpen, setCircuitOpen] = useState<boolean>(false);
   const [leftPercent, setLeftPercent] = useState<number>(58);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
 
@@ -220,6 +270,7 @@ export const App: React.FC = () => {
       const parsed = JSON.parse(text) as {
         projectName?: string;
         workspace?: Record<string, unknown>;
+        circuit?: Partial<CircuitState>;
         blocks?: unknown;
       };
       const workspaceState = parsed.workspace ?? (parsed.blocks ? parsed : null);
@@ -227,6 +278,12 @@ export const App: React.FC = () => {
         throw new Error('無效的專案 JSON 格式');
       }
       workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
+      if (parsed.circuit && Array.isArray(parsed.circuit.components) && Array.isArray(parsed.circuit.wires)) {
+        setCircuitState({
+          components: parsed.circuit.components,
+          wires: parsed.circuit.wires,
+        });
+      }
       setProjectName(parsed.projectName || file.name.replace(/\.json$/i, ''));
       setExtraNotes([`已開啟專案檔：${file.name}`]);
       showToast(`已開啟專案「${file.name}」`);
@@ -244,6 +301,7 @@ export const App: React.FC = () => {
       projectName,
       savedAt: new Date().toISOString(),
       workspace: state,
+      circuit: circuitState,
     };
     const safeName =
       projectName.trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, '_') || 'arduino_project';
@@ -284,6 +342,8 @@ export const App: React.FC = () => {
         onClearWorkspace={handleClearWorkspace}
         waveformOpen={waveformOpen}
         onToggleWaveform={() => setWaveformOpen((o) => !o)}
+        circuitOpen={circuitOpen}
+        onToggleCircuit={() => setCircuitOpen((o) => !o)}
       />
 
       <main className="main-split" ref={splitContainerRef}>
@@ -334,6 +394,14 @@ export const App: React.FC = () => {
         simulator={simulator}
         usedPins={transpileResult.stats.usedPins}
         variables={transpileResult.variables}
+      />
+
+      <CircuitWindow
+        open={circuitOpen}
+        onClose={() => setCircuitOpen(false)}
+        circuit={circuitState}
+        onChangeCircuit={setCircuitState}
+        simulator={simulator}
       />
 
       {toast && (

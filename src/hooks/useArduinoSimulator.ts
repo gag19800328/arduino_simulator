@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { DeclaredVariableInfo } from '../generator/arduinoGenerator';
+import { solveCircuit } from '../circuit/circuitSolver';
+import type { CircuitState } from '../circuit/circuitTypes';
 import {
   ArduinoSimulator,
+  type SimPinReadProvider,
   type SimProgram,
   type SimSensorInputs,
   type SimSnapshot,
@@ -37,6 +40,7 @@ const EMPTY_SNAPSHOT: SimSnapshot = {
 export function useArduinoSimulator(
   extractProgram: () => SimProgram | null,
   availableVariables: DeclaredVariableInfo[],
+  circuitStateRef?: MutableRefObject<CircuitState>,
 ) {
   const simRef = useRef<ArduinoSimulator | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -72,15 +76,29 @@ export function useArduinoSimulator(
   }, []);
 
   const ensureSimulator = useCallback((): ArduinoSimulator | null => {
+    const provider: SimPinReadProvider | undefined = circuitStateRef
+      ? {
+          readDigital(pin, pins) {
+            const solved = solveCircuit(circuitStateRef.current, pins, true);
+            return solved.digitalInputs[pin];
+          },
+          readAnalog(pin, pins) {
+            const solved = solveCircuit(circuitStateRef.current, pins, true);
+            return solved.analogInputs[pin];
+          },
+        }
+      : undefined;
+
     if (simRef.current && simRef.current.getSnapshot().phase !== 'finished') {
+      simRef.current.setPinReadProvider(provider);
       return simRef.current;
     }
     const program = extractProgram();
     if (!program) return null;
-    const sim = new ArduinoSimulator(program, sensorsRef.current);
+    const sim = new ArduinoSimulator(program, sensorsRef.current, provider);
     simRef.current = sim;
     return sim;
-  }, [extractProgram]);
+  }, [circuitStateRef, extractProgram]);
 
   const recordSample = useCallback((snap: SimSnapshot) => {
     if (snap.stepCount <= 0) return;

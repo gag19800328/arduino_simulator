@@ -1,0 +1,377 @@
+/**
+ * Tinkercad-style Circuit Simulator data model & component pin geometry.
+ */
+
+export type CircuitComponentType =
+  | 'arduino_uno'
+  | 'arduino_nano'
+  | 'breadboard'
+  | 'resistor'
+  | 'led'
+  | 'button';
+
+export type LedColorName = 'red' | 'green' | 'yellow' | 'blue' | 'white';
+
+export interface PinDef {
+  id: string;
+  label: string;
+  x: number; // local X relative to component origin (before rotation)
+  y: number; // local Y relative to component origin (before rotation)
+  arduinoPin?: string; // e.g. '13', '2', 'A0', '5V', '3V3', 'GND'
+  breadboardGroup?: string; // internally connected strip group id on breadboard
+}
+
+export interface CircuitComponent {
+  id: string;
+  type: CircuitComponentType;
+  x: number;
+  y: number;
+  rotation?: 0 | 90 | 180 | 270;
+  // Component-specific properties
+  resistance?: number; // ohms for resistor (default 220)
+  ledColor?: LedColorName; // for led (default 'red')
+  pressed?: boolean; // for button (interactive toggle)
+  label?: string;
+}
+
+export interface WireEndpoint {
+  componentId: string;
+  pinId: string;
+}
+
+export interface CircuitWire {
+  id: string;
+  from: WireEndpoint;
+  to: WireEndpoint;
+  color: string;
+}
+
+export interface CircuitState {
+  components: CircuitComponent[];
+  wires: CircuitWire[];
+}
+
+export interface ComponentSpec {
+  type: CircuitComponentType;
+  name: string;
+  width: number;
+  height: number;
+  pins: PinDef[];
+}
+
+export const WIRE_COLOR_PRESETS = [
+  { name: '紅', hex: '#ef4444' },
+  { name: '黑', hex: '#1e293b' },
+  { name: '綠', hex: '#22c55e' },
+  { name: '藍', hex: '#3b82f6' },
+  { name: '黃', hex: '#eab308' },
+  { name: '橘', hex: '#f97316' },
+  { name: '紫', hex: '#a855f7' },
+  { name: '白', hex: '#e2e8f0' },
+] as const;
+
+export const LED_COLOR_MAP: Record<LedColorName, { name: string; off: string; on: string; glow: string }> = {
+  red: { name: '紅光', off: '#7f1d1d', on: '#ff3b3b', glow: 'rgba(255, 59, 59, 0.85)' },
+  green: { name: '綠光', off: '#14532d', on: '#22ff66', glow: 'rgba(34, 255, 102, 0.85)' },
+  yellow: { name: '黃光', off: '#713f12', on: '#fde047', glow: 'rgba(253, 224, 71, 0.85)' },
+  blue: { name: '藍光', off: '#1e3a8a', on: '#38bdf8', glow: 'rgba(56, 189, 248, 0.88)' },
+  white: { name: '白光', off: '#475569', on: '#f8fafc', glow: 'rgba(248, 250, 252, 0.9)' },
+};
+
+export const RESISTOR_PRESETS = [220, 330, 1000, 4700, 10000] as const;
+
+function buildUnoPins(): PinDef[] {
+  const pins: PinDef[] = [];
+  // Top row: GND, D13..D8 (gap) D7..D0
+  const topHigh: Array<{ id: string; label: string; ap: string }> = [
+    { id: 'GND_TOP', label: 'GND', ap: 'GND' },
+    { id: 'D13', label: 'D13 (LED)', ap: '13' },
+    { id: 'D12', label: 'D12', ap: '12' },
+    { id: 'D11', label: 'D11 (~PWM)', ap: '11' },
+    { id: 'D10', label: 'D10 (~PWM)', ap: '10' },
+    { id: 'D9', label: 'D9 (~PWM)', ap: '9' },
+    { id: 'D8', label: 'D8', ap: '8' },
+  ];
+  topHigh.forEach((p, idx) => {
+    pins.push({ id: p.id, label: p.label, x: 78 + idx * 14, y: 14, arduinoPin: p.ap });
+  });
+
+  const topLow: Array<{ id: string; label: string; ap: string }> = [
+    { id: 'D7', label: 'D7', ap: '7' },
+    { id: 'D6', label: 'D6 (~PWM)', ap: '6' },
+    { id: 'D5', label: 'D5 (~PWM)', ap: '5' },
+    { id: 'D4', label: 'D4', ap: '4' },
+    { id: 'D3', label: 'D3 (~PWM)', ap: '3' },
+    { id: 'D2', label: 'D2', ap: '2' },
+    { id: 'D1', label: 'D1 (TX)', ap: '1' },
+    { id: 'D0', label: 'D0 (RX)', ap: '0' },
+  ];
+  topLow.forEach((p, idx) => {
+    pins.push({ id: p.id, label: p.label, x: 186 + idx * 14, y: 14, arduinoPin: p.ap });
+  });
+
+  // Bottom row: Power (3.3V, 5V, GND, GND) + Analog (A0..A5)
+  const powerPins: Array<{ id: string; label: string; ap: string }> = [
+    { id: '3V3', label: '3.3V', ap: '3V3' },
+    { id: '5V', label: '5V', ap: '5V' },
+    { id: 'GND_1', label: 'GND', ap: 'GND' },
+    { id: 'GND_2', label: 'GND', ap: 'GND' },
+  ];
+  powerPins.forEach((p, idx) => {
+    pins.push({ id: p.id, label: p.label, x: 118 + idx * 14, y: 196, arduinoPin: p.ap });
+  });
+
+  for (let i = 0; i < 6; i++) {
+    pins.push({
+      id: `A${i}`,
+      label: `A${i}`,
+      x: 204 + i * 14,
+      y: 196,
+      arduinoPin: `A${i}`,
+    });
+  }
+  return pins;
+}
+
+function buildNanoPins(): PinDef[] {
+  const pins: PinDef[] = [];
+  // Top row (left to right): D12..D2, GND, D0, D1
+  const topOrder: Array<{ id: string; label: string; ap: string }> = [
+    { id: 'D12', label: 'D12', ap: '12' },
+    { id: 'D11', label: 'D11 (~PWM)', ap: '11' },
+    { id: 'D10', label: 'D10 (~PWM)', ap: '10' },
+    { id: 'D9', label: 'D9 (~PWM)', ap: '9' },
+    { id: 'D8', label: 'D8', ap: '8' },
+    { id: 'D7', label: 'D7', ap: '7' },
+    { id: 'D6', label: 'D6 (~PWM)', ap: '6' },
+    { id: 'D5', label: 'D5 (~PWM)', ap: '5' },
+    { id: 'D4', label: 'D4', ap: '4' },
+    { id: 'D3', label: 'D3 (~PWM)', ap: '3' },
+    { id: 'D2', label: 'D2', ap: '2' },
+    { id: 'GND_TOP', label: 'GND', ap: 'GND' },
+    { id: 'D0', label: 'D0 (RX)', ap: '0' },
+    { id: 'D1', label: 'D1 (TX)', ap: '1' },
+  ];
+  topOrder.forEach((p, idx) => {
+    pins.push({ id: p.id, label: p.label, x: 38 + idx * 14, y: 12, arduinoPin: p.ap });
+  });
+
+  // Bottom row (left to right): D13, 3V3, A0..A5, 5V, GND
+  const botOrder: Array<{ id: string; label: string; ap: string }> = [
+    { id: 'D13', label: 'D13 (LED)', ap: '13' },
+    { id: '3V3', label: '3.3V', ap: '3V3' },
+    { id: 'A0', label: 'A0', ap: 'A0' },
+    { id: 'A1', label: 'A1', ap: 'A1' },
+    { id: 'A2', label: 'A2', ap: 'A2' },
+    { id: 'A3', label: 'A3', ap: 'A3' },
+    { id: 'A4', label: 'A4', ap: 'A4' },
+    { id: 'A5', label: 'A5', ap: 'A5' },
+    { id: '5V', label: '5V', ap: '5V' },
+    { id: 'GND_BOT', label: 'GND', ap: 'GND' },
+  ];
+  botOrder.forEach((p, idx) => {
+    pins.push({ id: p.id, label: p.label, x: 38 + idx * 14, y: 84, arduinoPin: p.ap });
+  });
+  return pins;
+}
+
+function buildBreadboardPins(): PinDef[] {
+  const pins: PinDef[] = [];
+  const cols = 15;
+  const startX = 34;
+  const colStep = 18;
+
+  // Top power rails: + (y=16), - (y=28)
+  for (let c = 0; c < cols; c++) {
+    const x = startX + c * colStep;
+    pins.push({
+      id: `tp_${c}`,
+      label: `電源軌 + (第 ${c + 1} 格)`,
+      x,
+      y: 16,
+      breadboardGroup: 'rail_top_plus',
+    });
+    pins.push({
+      id: `tm_${c}`,
+      label: `接地軌 - (第 ${c + 1} 格)`,
+      x,
+      y: 28,
+      breadboardGroup: 'rail_top_minus',
+    });
+  }
+
+  // Upper matrix: rows a..d (4 rows for crisp visual spacing, connected vertically per column)
+  const upperRows = ['a', 'b', 'c', 'd'];
+  for (let r = 0; r < upperRows.length; r++) {
+    const y = 48 + r * 12;
+    for (let c = 0; c < cols; c++) {
+      pins.push({
+        id: `${upperRows[r]}${c + 1}`,
+        label: `麵包板 ${upperRows[r].toUpperCase()}${c + 1}（同欄導通）`,
+        x: startX + c * colStep,
+        y,
+        breadboardGroup: `col_top_${c}`,
+      });
+    }
+  }
+
+  // Lower matrix: rows e..h (connected vertically per column)
+  const lowerRows = ['e', 'f', 'g', 'h'];
+  for (let r = 0; r < lowerRows.length; r++) {
+    const y = 104 + r * 12;
+    for (let c = 0; c < cols; c++) {
+      pins.push({
+        id: `${lowerRows[r]}${c + 1}`,
+        label: `麵包板 ${lowerRows[r].toUpperCase()}${c + 1}（同欄導通）`,
+        x: startX + c * colStep,
+        y,
+        breadboardGroup: `col_bot_${c}`,
+      });
+    }
+  }
+
+  // Bottom power rails: + (y=158), - (y=170)
+  for (let c = 0; c < cols; c++) {
+    const x = startX + c * colStep;
+    pins.push({
+      id: `bp_${c}`,
+      label: `下電源軌 + (第 ${c + 1} 格)`,
+      x,
+      y: 158,
+      breadboardGroup: 'rail_bot_plus',
+    });
+    pins.push({
+      id: `bm_${c}`,
+      label: `下接地軌 - (第 ${c + 1} 格)`,
+      x,
+      y: 170,
+      breadboardGroup: 'rail_bot_minus',
+    });
+  }
+
+  return pins;
+}
+
+export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
+  arduino_uno: {
+    type: 'arduino_uno',
+    name: 'Arduino Uno',
+    width: 306,
+    height: 210,
+    pins: buildUnoPins(),
+  },
+  arduino_nano: {
+    type: 'arduino_nano',
+    name: 'Arduino Nano',
+    width: 244,
+    height: 96,
+    pins: buildNanoPins(),
+  },
+  breadboard: {
+    type: 'breadboard',
+    name: '麵包板',
+    width: 320,
+    height: 186,
+    pins: buildBreadboardPins(),
+  },
+  resistor: {
+    type: 'resistor',
+    name: '電阻',
+    width: 78,
+    height: 28,
+    pins: [
+      { id: 't1', label: '電阻端點 1', x: 4, y: 14 },
+      { id: 't2', label: '電阻端點 2', x: 74, y: 14 },
+    ],
+  },
+  led: {
+    type: 'led',
+    name: 'LED 燈',
+    width: 40,
+    height: 54,
+    pins: [
+      { id: 'cathode', label: 'LED 陰極 (- 短腳)', x: 13, y: 50 },
+      { id: 'anode', label: 'LED 陽極 (+ 長腳)', x: 27, y: 50 },
+    ],
+  },
+  button: {
+    type: 'button',
+    name: '按鈕開關',
+    width: 52,
+    height: 52,
+    pins: [
+      { id: '1a', label: '按鈕 1A（左側）', x: 6, y: 12 },
+      { id: '2a', label: '按鈕 2A（右側）', x: 46, y: 12 },
+      { id: '1b', label: '按鈕 1B（左側）', x: 6, y: 40 },
+      { id: '2b', label: '按鈕 2B（右側）', x: 46, y: 40 },
+    ],
+  },
+};
+
+/**
+ * Computes the world (canvas SVG) coordinates of a pin on a component, accounting for rotation.
+ */
+export function getPinWorldPos(
+  comp: CircuitComponent,
+  pinId: string,
+): { x: number; y: number } | null {
+  const spec = COMPONENT_SPECS[comp.type];
+  const pin = spec.pins.find((p) => p.id === pinId);
+  if (!pin) return null;
+
+  const rot = comp.rotation ?? 0;
+  const cx = spec.width / 2;
+  const cy = spec.height / 2;
+  const dx = pin.x - cx;
+  const dy = pin.y - cy;
+
+  let rx = dx;
+  let ry = dy;
+  if (rot === 90) {
+    rx = -dy;
+    ry = dx;
+  } else if (rot === 180) {
+    rx = -dx;
+    ry = -dy;
+  } else if (rot === 270) {
+    rx = dy;
+    ry = -dx;
+  }
+
+  return {
+    x: Math.round(comp.x + cx + rx),
+    y: Math.round(comp.y + cy + ry),
+  };
+}
+
+/**
+ * Computes the 4-band resistor color stripes for display.
+ */
+export function getResistorBandColors(ohms: number): [string, string, string, string] {
+  const digits = [
+    '#111827', // 0 black
+    '#92400e', // 1 brown
+    '#dc2626', // 2 red
+    '#f97316', // 3 orange
+    '#eab308', // 4 yellow
+    '#16a34a', // 5 green
+    '#2563eb', // 6 blue
+    '#7c3aed', // 7 violet
+    '#64748b', // 8 gray
+    '#f8fafc', // 9 white
+  ];
+  const safe = Math.max(10, Math.round(ohms));
+  const str = String(safe);
+  const d1 = Number(str[0]) || 0;
+  const d2 = Number(str[1]) || 0;
+  const mult = Math.min(9, Math.max(0, str.length - 2));
+  return [digits[d1], digits[d2], digits[mult], '#d97706']; // gold tolerance
+}
+
+export function formatResistance(ohms: number): string {
+  if (ohms >= 1000) {
+    const k = ohms / 1000;
+    return `${Number.isInteger(k) ? k : k.toFixed(1)} kΩ`;
+  }
+  return `${ohms} Ω`;
+}

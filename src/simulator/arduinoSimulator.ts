@@ -224,6 +224,11 @@ function toBoolean(val: SimValue): boolean {
   return trimmed !== '' && trimmed !== '0' && trimmed !== 'false';
 }
 
+export interface SimPinReadProvider {
+  readDigital?: (pin: string, pins: Record<string, SimPinState>) => 0 | 1 | undefined;
+  readAnalog?: (pin: string, pins: Record<string, SimPinState>) => number | undefined;
+}
+
 interface ExecControl {
   breakLoop: boolean;
   stopProgram: boolean;
@@ -254,15 +259,25 @@ export class ArduinoSimulator {
   private suggestedDelayMs = 0;
   private callDepth = 0;
   private sensors: SimSensorInputs;
+  private pinReadProvider?: SimPinReadProvider;
 
-  constructor(program: SimProgram, initialSensors?: Partial<SimSensorInputs>) {
+  constructor(
+    program: SimProgram,
+    initialSensors?: Partial<SimSensorInputs>,
+    pinReadProvider?: SimPinReadProvider,
+  ) {
     this.program = program;
     this.sensors = {
       digital: { ...(initialSensors?.digital ?? {}) },
       analog: { ...(initialSensors?.analog ?? {}) },
       ultrasonicCm: initialSensors?.ultrasonicCm ?? 25,
     };
+    this.pinReadProvider = pinReadProvider;
     this.initVariables();
+  }
+
+  public setPinReadProvider(provider?: SimPinReadProvider): void {
+    this.pinReadProvider = provider;
   }
 
   private initVariables(): void {
@@ -533,6 +548,14 @@ export class ArduinoSimulator {
 
       case 'arduino_digital_read': {
         const pin = String(node.fields.PIN ?? '2');
+        if (!this.pins[pin]) {
+          this.pins[pin] = { pin, mode: 'INPUT', value: 0 };
+        }
+        const circuitVal = this.pinReadProvider?.readDigital?.(pin, this.pins);
+        if (circuitVal !== undefined) {
+          this.pins[pin].value = circuitVal;
+          return circuitVal;
+        }
         const mode = this.pins[pin]?.mode;
         if (pin in this.sensors.digital) return this.sensors.digital[pin];
         // INPUT_PULLUP defaults to HIGH (1) when unpressed
@@ -542,6 +565,14 @@ export class ArduinoSimulator {
       case 'arduino_digital_is_high': {
         const pin = String(node.fields.PIN ?? '2');
         const expected = String(node.fields.STATE ?? 'HIGH') === 'HIGH' ? 1 : 0;
+        if (!this.pins[pin]) {
+          this.pins[pin] = { pin, mode: 'INPUT', value: 0 };
+        }
+        const circuitVal = this.pinReadProvider?.readDigital?.(pin, this.pins);
+        if (circuitVal !== undefined) {
+          this.pins[pin].value = circuitVal;
+          return circuitVal === expected;
+        }
         const mode = this.pins[pin]?.mode;
         const actual =
           pin in this.sensors.digital
@@ -554,6 +585,10 @@ export class ArduinoSimulator {
 
       case 'arduino_analog_read': {
         const pin = String(node.fields.PIN ?? 'A0');
+        const circuitVal = this.pinReadProvider?.readAnalog?.(pin, this.pins);
+        if (circuitVal !== undefined) {
+          return circuitVal;
+        }
         return this.sensors.analog[pin] ?? 512;
       }
 
