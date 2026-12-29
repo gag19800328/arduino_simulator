@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import { buildCircuitTopology, solveCircuitFromTopology } from '../circuit/circuitSolver';
 import type { CircuitState } from '../circuit/circuitTypes';
@@ -12,9 +12,16 @@ import {
   type TabSyncMessage,
 } from '../sync/tabSync';
 import type { WaveformSample } from '../utils/waveformUtils';
-import { CircuitWindow, type CircuitSimControls } from './CircuitWindow';
+import type { CircuitSimControls } from './CircuitWindow';
 import { ErrorBoundary } from './ErrorBoundary';
-import { WaveformWindow, type WaveformSimControls } from './WaveformWindow';
+import type { WaveformSimControls } from './WaveformWindow';
+
+const LazyCircuitWindow = React.lazy(() =>
+  import('./CircuitWindow').then((m) => ({ default: m.CircuitWindow })),
+);
+const LazyWaveformWindow = React.lazy(() =>
+  import('./WaveformWindow').then((m) => ({ default: m.WaveformWindow })),
+);
 
 const STORAGE_KEY_CIRCUIT = 'arduino_scratch_circuit_v1';
 
@@ -63,11 +70,17 @@ const EMPTY_SNAPSHOT: SimSnapshot = {
   suggestedDelayMs: 0,
 };
 
+const UNLINKED_SNAPSHOT: SimSnapshot = {
+  ...EMPTY_SNAPSHOT,
+  statusMessage: '此分頁未連結任何主視窗，請從主視窗的「在新分頁開啟」重新開啟。',
+};
+
 interface StandaloneViewProps {
   view: StandaloneViewKind;
+  syncId: string | null;
 }
 
-export const StandaloneView: React.FC<StandaloneViewProps> = ({ view }) => {
+export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) => {
   const senderIdRef = useRef<string>(createSenderId());
   const channelRef = useRef<BroadcastChannel | null>(null);
   const circuitRevRef = useRef<number>(0);
@@ -79,7 +92,7 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view }) => {
   const circuitRef = useRef<CircuitState>(circuit);
   circuitRef.current = circuit;
 
-  const [snapshot, setSnapshot] = useState<SimSnapshot>(EMPTY_SNAPSHOT);
+  const [snapshot, setSnapshot] = useState<SimSnapshot>(syncId ? EMPTY_SNAPSHOT : UNLINKED_SNAPSHOT);
   const [waveformSamples, setWaveformSamples] = useState<WaveformSample[]>([]);
   const [usedPins, setUsedPins] = useState<PinUsage[]>([]);
   const [variables, setVariables] = useState<DeclaredVariableInfo[]>([]);
@@ -92,7 +105,8 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view }) => {
   }, [view]);
 
   useEffect(() => {
-    const channel = createTabSyncChannel();
+    if (!syncId) return;
+    const channel = createTabSyncChannel(syncId);
     channelRef.current = channel;
     if (!channel) return;
 
@@ -141,7 +155,7 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view }) => {
       channel.close();
       channelRef.current = null;
     };
-  }, [view]);
+  }, [view, syncId]);
 
   const handleChangeCircuit: React.Dispatch<React.SetStateAction<CircuitState>> = useCallback(
     (action) => {
@@ -221,35 +235,37 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view }) => {
 
   return (
     <div className="standalone-shell">
-      {view === 'circuit' ? (
-        <ErrorBoundary
-          title="電路模擬分頁"
-          onReset={() => handleChangeCircuit(cloneCircuitState(CIRCUIT_PRESETS[0].state))}
-        >
-          <CircuitWindow
-            active
-            mode="standalone"
-            syncConnected={connected}
-            projectName={projectName}
-            circuit={circuit}
-            onChangeCircuit={handleChangeCircuit}
-            simulator={circuitSim}
-            solved={solved}
-          />
-        </ErrorBoundary>
-      ) : (
-        <ErrorBoundary title="波形顯示分頁">
-          <WaveformWindow
-            active
-            mode="standalone"
-            syncConnected={connected}
-            projectName={projectName}
-            simulator={waveformSim}
-            usedPins={usedPins}
-            variables={variables}
-          />
-        </ErrorBoundary>
-      )}
+      <Suspense fallback={null}>
+        {view === 'circuit' ? (
+          <ErrorBoundary
+            title="電路模擬分頁"
+            onReset={() => handleChangeCircuit(cloneCircuitState(CIRCUIT_PRESETS[0].state))}
+          >
+            <LazyCircuitWindow
+              active
+              mode="standalone"
+              syncConnected={connected}
+              projectName={projectName}
+              circuit={circuit}
+              onChangeCircuit={handleChangeCircuit}
+              simulator={circuitSim}
+              solved={solved}
+            />
+          </ErrorBoundary>
+        ) : (
+          <ErrorBoundary title="波形顯示分頁">
+            <LazyWaveformWindow
+              active
+              mode="standalone"
+              syncConnected={connected}
+              projectName={projectName}
+              simulator={waveformSim}
+              usedPins={usedPins}
+              variables={variables}
+            />
+          </ErrorBoundary>
+        )}
+      </Suspense>
     </div>
   );
 };

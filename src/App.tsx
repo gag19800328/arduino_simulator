@@ -18,15 +18,11 @@ const LazyWaveformWindow = React.lazy(() =>
 import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
-import {
-  convertSb3TargetToWorkspace,
-  listSb3Targets,
-  parseSb3File,
-} from './sb3/sb3Importer';
 import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
 import {
   createSenderId,
   createTabSyncChannel,
+  getEditorSyncId,
   openStandaloneTab,
   type TabSyncMessage,
   type TabSyncPayload,
@@ -140,7 +136,9 @@ export const App: React.FC = () => {
 
   const senderIdRef = useRef<string>(createSenderId());
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const circuitRevRef = useRef<number>(0);
+  const [syncId, setSyncId] = useState<string | null>(null);
+  // Starts at the load time so a reloaded editor outranks revisions an open pop-out tab already holds.
+  const circuitRevRef = useRef<number>(Date.now());
   const lastCircuitSenderRef = useRef<string>(senderIdRef.current);
 
   const [initialState] = useState<Record<string, unknown>>(loadInitialWorkspaceState);
@@ -227,11 +225,28 @@ export const App: React.FC = () => {
     speed: simulator.speed,
   };
 
-  // Master BroadcastChannel sync with popped-out Circuit / Waveform browser tabs
   useEffect(() => {
-    const channel = createTabSyncChannel();
+    let cancelled = false;
+    void getEditorSyncId().then((id) => {
+      if (!cancelled) setSyncId(id);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Master BroadcastChannel sync with this editor's own popped-out Circuit / Waveform tabs
+  useEffect(() => {
+    if (!syncId) return;
+    const channel = createTabSyncChannel(syncId);
     channelRef.current = channel;
     if (!channel) return;
+
+    channel.postMessage({
+      type: 'SYNC_STATE',
+      senderId: senderIdRef.current,
+      payload: syncPayloadRef.current,
+    } satisfies TabSyncMessage);
 
     channel.onmessage = (event: MessageEvent<TabSyncMessage>) => {
       const msg = event.data;
@@ -266,7 +281,7 @@ export const App: React.FC = () => {
       channel.close();
       channelRef.current = null;
     };
-  }, []);
+  }, [syncId]);
 
   // Broadcast latest state whenever project, circuit, simulator snapshot, or waveforms change
   useEffect(() => {
@@ -378,6 +393,7 @@ export const App: React.FC = () => {
   const handleImportSb3File = async (file: File) => {
     try {
       const buffer = await file.arrayBuffer();
+      const { parseSb3File, listSb3Targets } = await import('./sb3/sb3Importer');
       const project = await parseSb3File(buffer);
       const targets = listSb3Targets(project);
 
@@ -397,12 +413,13 @@ export const App: React.FC = () => {
     }
   };
 
-  const applySb3TargetImport = (
+  const applySb3TargetImport = async (
     fileName: string,
     project: Sb3ProjectJson,
     targetIndex: number,
   ) => {
     try {
+      const { convertSb3TargetToWorkspace } = await import('./sb3/sb3Importer');
       const imported = convertSb3TargetToWorkspace(project, targetIndex);
       workspaceRef.current?.loadState(imported.workspaceState);
       const baseName = fileName.replace(/\.sb3$/i, '') || 'scratch_import';
@@ -496,7 +513,11 @@ export const App: React.FC = () => {
   };
 
   const handlePopOut = (view: 'circuit' | 'waveform') => {
-    const win = openStandaloneTab(view);
+    if (!syncId) {
+      showToast('分頁同步尚在初始化，請稍候再試');
+      return;
+    }
+    const win = openStandaloneTab(view, syncId);
     if (!win) {
       showToast('瀏覽器阻擋了新分頁，請允許此網站開啟彈出視窗');
     } else {

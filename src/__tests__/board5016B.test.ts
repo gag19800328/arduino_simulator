@@ -8,7 +8,7 @@ import { validateCircuitState } from '../circuit/circuitValidator';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 import { generateArduinoCode } from '../generator/arduinoGenerator';
 import { ArduinoSimulator, extractSimProgram } from '../simulator/arduinoSimulator';
-import { getStandaloneViewFromLocation } from '../sync/tabSync';
+import { getStandaloneViewFromLocation, getSyncIdFromLocation } from '../sync/tabSync';
 
 describe('FabLab-NKNU 5016B board support', () => {
   beforeAll(() => {
@@ -664,5 +664,12 @@ describe('FabLab-NKNU 5016B board support', () => {
     expect(getStandaloneViewFromLocation('?foo=1&view=waveform')).toBe('waveform');
     expect(getStandaloneViewFromLocation('?view=editor')).toBeNull();
     expect(getStandaloneViewFromLocation('')).toBeNull();
+  });
+
+  it('scopes pop-out tabs to one editor via the sync query parameter', () => {
+    expect(getSyncIdFromLocation('?view=circuit&sync=abc123_xyz')).toBe('abc123_xyz');
+    expect(getSyncIdFromLocation('?view=circuit')).toBeNull();
+    expect(getSyncIdFromLocation('?sync=../evil')).toBeNull();
+    expect(getSyncIdFromLocation('?sync=AB')).toBeNull();
   });
 });
