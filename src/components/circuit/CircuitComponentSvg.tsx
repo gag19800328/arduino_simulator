@@ -30,6 +30,8 @@ interface CircuitComponentSvgProps {
   onPinClick: (e: React.MouseEvent, componentId: string, pinId: string) => void;
   onHoverPin: (info: HoveredPinInfo | null) => void;
   onToggleButton: (e: React.MouseEvent, compId: string) => void;
+  onButtonPressStart: (e: React.MouseEvent, compId: string) => void;
+  onButtonPressEnd: () => void;
 }
 
 export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
@@ -44,6 +46,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   onPinClick,
   onHoverPin,
   onToggleButton,
+  onButtonPressStart,
+  onButtonPressEnd,
 }) => {
   const spec = COMPONENT_SPECS[comp.type];
   if (!spec) return null;
@@ -352,7 +356,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
     body = (
       <g>
         <line x1={13} y1={34} x2={13} y2={50} stroke="#cbd5e1" strokeWidth={3} />
-        <path d="M 27 34 L 27 42 L 27 50" stroke="#cbd5e1" strokeWidth={3} fill="none" />
+        <path d="M 27 34 L 27 42 L 27 64" stroke="#cbd5e1" strokeWidth={3} fill="none" />
         {lit && (
           <circle
             cx={20}
@@ -380,8 +384,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           strokeWidth={0.8}
         />
         <ellipse cx={16} cy={14} rx={3} ry={5} fill="rgba(255,255,255,0.45)" />
-        <text x={9} y={47} fill="#94a3b8" fontSize={8} fontWeight={800}>-</text>
-        <text x={30} y={47} fill="#fca5a5" fontSize={8} fontWeight={800}>+</text>
+        <text x={8} y={47} fill="#94a3b8" fontSize={8} fontWeight={800}>-</text>
+        <text x={31} y={56} fill="#fca5a5" fontSize={9} fontWeight={900}>+</text>
         {ledState?.overcurrent && (
           <g transform="translate(24, -2)">
             <circle cx={8} cy={8} r={8} fill="#f59e0b" stroke="#0f172a" strokeWidth={1.2} />
@@ -420,8 +424,12 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           strokeWidth={2}
           style={{ cursor: 'pointer' }}
           data-button-cap={comp.id}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => onToggleButton(e, comp.id)}
+          onMouseDown={(e) => onButtonPressStart(e, comp.id)}
+          onMouseUp={(e) => {
+            e.stopPropagation();
+            onButtonPressEnd();
+          }}
+          onClick={(e) => e.stopPropagation()}
         />
         <text
           x={26}
@@ -431,7 +439,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           fontWeight={700}
           textAnchor="middle"
         >
-          {pressed ? '已按下' : '點擊按鈕'}
+          {pressed ? '已按下' : '按住按鈕'}
         </text>
       </g>
     );
@@ -451,10 +459,14 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   const rot = comp.rotation ?? 0;
   const cx = spec.width / 2;
   const cy = spec.height / 2;
+  const sx = comp.flipX ? -1 : 1;
+  const sy = comp.flipY ? -1 : 1;
+  const flipTransform =
+    sx !== 1 || sy !== 1 ? ` translate(${cx}, ${cy}) scale(${sx}, ${sy}) translate(${-cx}, ${-cy})` : '';
 
   return (
     <g
-      transform={`translate(${comp.x}, ${comp.y}) rotate(${rot} ${cx} ${cy})`}
+      transform={`translate(${comp.x}, ${comp.y}) rotate(${rot} ${cx} ${cy})${flipTransform}`}
       className="circuit-component-group"
       data-comp-id={comp.id}
       onMouseDown={(e) => onSelectAndStartDrag(e, comp)}

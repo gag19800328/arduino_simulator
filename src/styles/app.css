@@ -1755,7 +1755,7 @@ body,
   background: linear-gradient(135deg, transparent 50%, #475569 50%, #475569 65%, transparent 65%, transparent 78%, #64748b 78%);
 }
 
-/* Tinkercad-Style Floating Circuit Simulator Window */
+/* Floating Circuit Simulator Window */
 .circuit-window {
   position: fixed;
   z-index: 46;

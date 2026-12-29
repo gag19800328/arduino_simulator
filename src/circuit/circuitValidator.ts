@@ -56,6 +56,12 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
     if (item.rotation !== undefined && (typeof item.rotation !== 'number' || !VALID_ROTATIONS.has(item.rotation))) {
       return { ok: false, error: `電路元件「${id}」旋轉角度無效` };
     }
+    if (item.flipX !== undefined && typeof item.flipX !== 'boolean') {
+      return { ok: false, error: `電路元件「${id}」水平翻轉設定無效` };
+    }
+    if (item.flipY !== undefined && typeof item.flipY !== 'boolean') {
+      return { ok: false, error: `電路元件「${id}」垂直翻轉設定無效` };
+    }
     if (item.resistance !== undefined && (typeof item.resistance !== 'number' || !Number.isFinite(item.resistance) || item.resistance <= 0)) {
       return { ok: false, error: `電阻元件「${id}」電阻值無效` };
     }
@@ -98,6 +104,8 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       x: item.x,
       y: item.y,
       ...(item.rotation !== undefined ? { rotation: item.rotation as 0 | 90 | 180 | 270 } : {}),
+      ...(item.flipX !== undefined ? { flipX: item.flipX } : {}),
+      ...(item.flipY !== undefined ? { flipY: item.flipY } : {}),
       ...(item.resistance !== undefined ? { resistance: item.resistance } : {}),
       ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
       ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),

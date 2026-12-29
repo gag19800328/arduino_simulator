@@ -27,6 +27,8 @@ interface CircuitToolbarProps {
   onChangeLedColor: (compId: string, color: LedColorName) => void;
   onUpdateComponentProp?: (compId: string, patch: Partial<CircuitComponent>) => void;
   onRotateSelected: () => void;
+  onFlipHorizontal?: () => void;
+  onFlipVertical?: () => void;
   onResetWireRoute?: () => void;
   onDeleteSelected: () => void;
 }
@@ -47,6 +49,8 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onChangeLedColor,
   onUpdateComponentProp,
   onRotateSelected,
+  onFlipHorizontal,
+  onFlipVertical,
   onResetWireRoute,
   onDeleteSelected,
 }) => {
@@ -289,15 +293,47 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
               selectedComp.type !== 'arduino_uno' &&
               selectedComp.type !== 'arduino_nano' &&
               selectedComp.type !== 'breadboard' && (
-                <button
-                  type="button"
-                  className="circuit-tool-btn"
-                  onClick={onRotateSelected}
-                  title="旋轉 90°"
-                >
-                  <RotateCw size={13} />
-                  旋轉
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="circuit-tool-btn"
+                    onClick={onRotateSelected}
+                    title="旋轉 90°"
+                  >
+                    <RotateCw size={13} />
+                    旋轉
+                  </button>
+                  {onFlipHorizontal && (
+                    <button
+                      type="button"
+                      className="circuit-tool-btn"
+                      onClick={onFlipHorizontal}
+                      title="左右鏡像翻轉"
+                    >
+                      <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.5" />
+                        <polygon points="6,4 2,8 6,12" fill="currentColor" />
+                        <polygon points="10,4 14,8 10,12" stroke="currentColor" strokeWidth="1.3" fill="none" />
+                      </svg>
+                      左右翻轉
+                    </button>
+                  )}
+                  {onFlipVertical && (
+                    <button
+                      type="button"
+                      className="circuit-tool-btn"
+                      onClick={onFlipVertical}
+                      title="上下鏡像翻轉"
+                    >
+                      <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.5" />
+                        <polygon points="4,6 8,2 12,6" fill="currentColor" />
+                        <polygon points="4,10 8,14 12,10" stroke="currentColor" strokeWidth="1.3" fill="none" />
+                      </svg>
+                      上下翻轉
+                    </button>
+                  )}
+                </>
               )}
 
             {selectedWire && (selectedWire.waypoints?.length ?? 0) > 0 && onResetWireRoute && (

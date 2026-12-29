@@ -8,7 +8,7 @@ export interface CircuitPreset {
 }
 
 /**
- * Built-in starter Tinkercad-style circuits matching the built-in Scratch examples.
+ * Built-in starter circuits matching the built-in Scratch examples.
  */
 export const CIRCUIT_PRESETS: CircuitPreset[] = [
   {

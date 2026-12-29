@@ -15,6 +15,7 @@ import {
   WIRE_COLOR_PRESETS,
   buildWireSvgPath,
   findWireInsertSegmentIndex,
+  generateButtonBounceSequence,
   getPinWorldPos,
   snapWirePoint,
   zoomCircuitViewport,
@@ -393,6 +394,94 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     }));
   };
 
+  const handleFlipSelected = (axis: 'horizontal' | 'vertical') => {
+    if (!selectedComp) return;
+    onChangeCircuit((prev) => ({
+      ...prev,
+      components: prev.components.map((c) => {
+        if (c.id !== selectedComp.id) return c;
+        const rot = c.rotation ?? 0;
+        const swapAxes = rot === 90 || rot === 270;
+        const flipLocalX = axis === 'horizontal' ? !swapAxes : swapAxes;
+        return flipLocalX ? { ...c, flipX: !c.flipX } : { ...c, flipY: !c.flipY };
+      }),
+    }));
+  };
+
+  const bounceTimersRef = useRef<Map<string, number[]>>(new Map());
+  const activeButtonIdRef = useRef<string | null>(null);
+
+  const clearButtonBounceTimers = (compId: string) => {
+    const timers = bounceTimersRef.current.get(compId);
+    if (timers) {
+      for (const tid of timers) window.clearTimeout(tid);
+      bounceTimersRef.current.delete(compId);
+    }
+  };
+
+  const triggerButtonWithBounce = (compId: string, targetPressed: boolean) => {
+    clearButtonBounceTimers(compId);
+    const seq = generateButtonBounceSequence(targetPressed);
+    const setCompPressed = (pressed: boolean) => {
+      onChangeCircuit((prev) => ({
+        ...prev,
+        components: prev.components.map((c) =>
+          c.id === compId ? { ...c, pressed } : c,
+        ),
+      }));
+    };
+
+    const scheduled: number[] = [];
+    for (const step of seq) {
+      if (step.delayMs === 0) {
+        setCompPressed(step.pressed);
+      } else {
+        const tid = window.setTimeout(() => {
+          setCompPressed(step.pressed);
+        }, step.delayMs);
+        scheduled.push(tid);
+      }
+    }
+    bounceTimersRef.current.set(compId, scheduled);
+  };
+
+  const handleButtonPressEnd = () => {
+    const compId = activeButtonIdRef.current;
+    if (!compId) return;
+    activeButtonIdRef.current = null;
+    triggerButtonWithBounce(compId, false);
+  };
+
+  const handleButtonPressStart = (e: React.MouseEvent, compId: string) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    if (activeButtonIdRef.current && activeButtonIdRef.current !== compId) {
+      handleButtonPressEnd();
+    }
+    activeButtonIdRef.current = compId;
+    triggerButtonWithBounce(compId, true);
+  };
+
+  useEffect(() => {
+    const releaseIfHolding = () => {
+      if (!activeButtonIdRef.current) return;
+      const compId = activeButtonIdRef.current;
+      activeButtonIdRef.current = null;
+      triggerButtonWithBounce(compId, false);
+    };
+    window.addEventListener('mouseup', releaseIfHolding);
+    window.addEventListener('blur', releaseIfHolding);
+    return () => {
+      window.removeEventListener('mouseup', releaseIfHolding);
+      window.removeEventListener('blur', releaseIfHolding);
+      for (const timers of bounceTimersRef.current.values()) {
+        for (const tid of timers) window.clearTimeout(tid);
+      }
+      bounceTimersRef.current.clear();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handlePinClick = (e: React.MouseEvent, componentId: string, pinId: string) => {
     e.stopPropagation();
     if (!pendingWireFrom) {
@@ -460,12 +549,12 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       className="circuit-page"
       style={active ? undefined : { display: 'none' }}
       role="region"
-      aria-label="Tinkercad 電路模擬器視窗"
+      aria-label="電路模擬器視窗"
     >
       <div className="circuit-titlebar page-titlebar">
         <div className="circuit-title">
           <CircuitBoard size={16} color="#34d399" />
-          <span>電路模擬器（Tinkercad 風格）</span>
+          <span>電路模擬器</span>
           {mode === 'standalone' && projectName && (
             <span className="waveform-sample-badge">{projectName}</span>
           )}
@@ -537,6 +626,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               }))
             }
             onRotateSelected={handleRotateSelected}
+            onFlipHorizontal={() => handleFlipSelected('horizontal')}
+            onFlipVertical={() => handleFlipSelected('vertical')}
             onResetWireRoute={handleResetWireRoute}
             onDeleteSelected={handleDeleteSelected}
           />
@@ -574,7 +665,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 <br />• 點腳位接線，途中點空白處加折點
                 <br />• 點選接線後可拖曳中點／折點改走線
                 <br />• 雙擊折點刪除、雙擊接線新增折點
-                <br />• 點擊按鈕圓帽切換按壓
+                <br />• 按住按鈕圓帽即按下，放開即釋放（含機械彈跳）
               </div>
             </aside>
 
@@ -721,6 +812,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                       onPinClick={handlePinClick}
                       onHoverPin={setHoveredPin}
                       onToggleButton={handleToggleButton}
+                      onButtonPressStart={handleButtonPressStart}
+                      onButtonPressEnd={handleButtonPressEnd}
                     />
                   ))}
 

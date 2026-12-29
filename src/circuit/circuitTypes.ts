@@ -1,5 +1,5 @@
 /**
- * Tinkercad-style Circuit Simulator data model & component pin geometry.
+ * Circuit Simulator data model & component pin geometry.
  */
 
 export type CircuitComponentType =
@@ -26,8 +26,8 @@ export type LedColorName = 'red' | 'green' | 'yellow' | 'blue' | 'white';
 export interface PinDef {
   id: string;
   label: string;
-  x: number; // local X relative to component origin (before rotation)
-  y: number; // local Y relative to component origin (before rotation)
+  x: number; // local X relative to component origin (before rotation/flip)
+  y: number; // local Y relative to component origin (before rotation/flip)
   arduinoPin?: string; // e.g. '13', '2', 'A0', '5V', '3V3', 'GND'
   breadboardGroup?: string; // internally connected strip group id on breadboard
 }
@@ -38,10 +38,12 @@ export interface CircuitComponent {
   x: number;
   y: number;
   rotation?: 0 | 90 | 180 | 270;
+  flipX?: boolean; // horizontal mirror in component local space
+  flipY?: boolean; // vertical mirror in component local space
   // Component-specific properties
   resistance?: number; // ohms for resistor (default 220)
   ledColor?: LedColorName; // for led (default 'red')
-  pressed?: boolean; // for button / joystick SW (interactive toggle)
+  pressed?: boolean; // for button (momentary) / joystick SW (interactive toggle)
   label?: string;
   // 5016B sensor properties
   distanceCm?: number; // ultrasonic_hcsr04 (2..400)
@@ -451,10 +453,10 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     type: 'led',
     name: 'LED 燈',
     width: 40,
-    height: 54,
+    height: 68,
     pins: [
       { id: 'cathode', label: 'LED 陰極 (- 短腳)', x: 13, y: 50 },
-      { id: 'anode', label: 'LED 陽極 (+ 長腳)', x: 27, y: 50 },
+      { id: 'anode', label: 'LED 陽極 (+ 長腳)', x: 27, y: 64 },
     ],
   },
   button: {
@@ -600,7 +602,7 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
 };
 
 /**
- * Computes the world (canvas SVG) coordinates of a pin on a component, accounting for rotation.
+ * Computes the world (canvas SVG) coordinates of a pin on a component, accounting for mirror flips and rotation.
  */
 export function getPinWorldPos(
   comp: CircuitComponent,
@@ -613,8 +615,10 @@ export function getPinWorldPos(
   const rot = comp.rotation ?? 0;
   const cx = spec.width / 2;
   const cy = spec.height / 2;
-  const dx = pin.x - cx;
-  const dy = pin.y - cy;
+  let dx = pin.x - cx;
+  let dy = pin.y - cy;
+  if (comp.flipX) dx = -dx;
+  if (comp.flipY) dy = -dy;
 
   let rx = dx;
   let ry = dy;
@@ -633,6 +637,33 @@ export function getPinWorldPos(
     x: Math.round(comp.x + cx + rx),
     y: Math.round(comp.y + cy + ry),
   };
+}
+
+export interface ButtonBounceStep {
+  delayMs: number;
+  pressed: boolean;
+}
+
+/**
+ * Generates a realistic random mechanical switch bounce sequence on press or release.
+ * Always begins with an immediate contact/break transition and settles deterministically on `targetPressed`.
+ */
+export function generateButtonBounceSequence(
+  targetPressed: boolean,
+  rng: () => number = Math.random,
+): ButtonBounceStep[] {
+  const bouncePairs = 1 + Math.floor(rng() * 3); // 1..3 bounce cycles (2..6 extra edges)
+  const steps: ButtonBounceStep[] = [{ delayMs: 0, pressed: targetPressed }];
+  let elapsed = 0;
+
+  for (let i = 0; i < bouncePairs; i++) {
+    elapsed += 4 + Math.floor(rng() * 9); // 4..12 ms
+    steps.push({ delayMs: elapsed, pressed: !targetPressed });
+    elapsed += 4 + Math.floor(rng() * 9); // 4..12 ms
+    steps.push({ delayMs: elapsed, pressed: targetPressed });
+  }
+
+  return steps;
 }
 
 /**

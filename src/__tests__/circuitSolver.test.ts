@@ -4,8 +4,11 @@ import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import { buildCircuitTopology, solveCircuit } from '../circuit/circuitSolver';
 import {
+  COMPONENT_SPECS,
   buildWireSvgPath,
   findWireInsertSegmentIndex,
+  generateButtonBounceSequence,
+  getPinWorldPos,
   snapWirePoint,
   type CircuitState,
 } from '../circuit/circuitTypes';
@@ -318,5 +321,60 @@ describe('circuitSolver & simulator integration', () => {
       wires: [{ ...validState.wires[0], waypoints: 'not-array' }],
     };
     expect(validateCircuitState(badWaypointsType).ok).toBe(false);
+  });
+
+  it('gives LED a visibly longer anode (+) leg than cathode (-) leg and computes flipped pin coordinates', () => {
+    const ledSpec = COMPONENT_SPECS.led;
+    const cathode = ledSpec.pins.find((p) => p.id === 'cathode')!;
+    const anode = ledSpec.pins.find((p) => p.id === 'anode')!;
+    expect(anode.y).toBeGreaterThan(cathode.y);
+
+    // LED width=40, height=68 => center (20, 34). anode=(27, 64), cathode=(13, 50)
+    const normalAnode = getPinWorldPos({ id: 'l1', type: 'led', x: 100, y: 200 }, 'anode');
+    expect(normalAnode).toEqual({ x: 127, y: 264 });
+
+    // flipX mirrors x around 20: 27 -> 13
+    const flipXAnode = getPinWorldPos({ id: 'l1', type: 'led', x: 100, y: 200, flipX: true }, 'anode');
+    expect(flipXAnode).toEqual({ x: 113, y: 264 });
+
+    // flipY mirrors y around 34: 64 -> 4
+    const flipYAnode = getPinWorldPos({ id: 'l1', type: 'led', x: 100, y: 200, flipY: true }, 'anode');
+    expect(flipYAnode).toEqual({ x: 127, y: 204 });
+
+    // flipX + rotation=90: dx=-7, dy=30 => rx=-30, ry=-7 => (100+20-30, 200+34-7) = (90, 227)
+    const flipXRot90 = getPinWorldPos(
+      { id: 'l1', type: 'led', x: 100, y: 200, flipX: true, rotation: 90 },
+      'anode',
+    );
+    expect(flipXRot90).toEqual({ x: 90, y: 227 });
+
+    const validFlip = validateCircuitState({
+      components: [{ id: 'l1', type: 'led', x: 10, y: 20, flipX: true, flipY: false }],
+      wires: [],
+    });
+    expect(validFlip.ok).toBe(true);
+    if (validFlip.ok) {
+      expect(validFlip.state.components[0].flipX).toBe(true);
+      expect(validFlip.state.components[0].flipY).toBe(false);
+    }
+
+    const badFlip = validateCircuitState({
+      components: [{ id: 'l1', type: 'led', x: 10, y: 20, flipX: 'yes' }],
+      wires: [],
+    });
+    expect(badFlip.ok).toBe(false);
+  });
+
+  it('generates randomized mechanical button bounce sequences that settle on target state', () => {
+    for (const target of [true, false]) {
+      const seq = generateButtonBounceSequence(target, () => 0.5);
+      expect(seq.length).toBeGreaterThanOrEqual(3);
+      expect(seq[0]).toEqual({ delayMs: 0, pressed: target });
+      expect(seq[seq.length - 1].pressed).toBe(target);
+      for (let i = 1; i < seq.length; i++) {
+        expect(seq[i].delayMs).toBeGreaterThan(seq[i - 1].delayMs);
+        expect(seq[i].pressed).toBe(!seq[i - 1].pressed);
+      }
+    }
   });
 });
