@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ExternalLink,
+  Eye,
   Pause,
   Play,
   RotateCcw,
@@ -56,6 +57,10 @@ function loadSavedColors(): Record<string, string> {
   return {};
 }
 
+function formatNumericValue(val: number): string {
+  return Number.isInteger(val) ? String(val) : val.toFixed(1);
+}
+
 interface WaveformWindowProps {
   active: boolean;
   mode?: 'tab' | 'standalone';
@@ -86,6 +91,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const [customColors, setCustomColors] = useState<Record<string, string>>(loadSavedColors);
   const [enabledMap, setEnabledMap] = useState<Record<string, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [showVarsPanel, setShowVarsPanel] = useState<boolean>(true);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +106,25 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const channels = useMemo(
     () => collectWaveformChannels(usedPins, variables, simulator.snapshot),
     [usedPins, variables, simulator.snapshot],
+  );
+
+  const channelById = useMemo(() => {
+    const map = new Map<string, WaveformChannel>();
+    for (const ch of channels) map.set(ch.id, ch);
+    return map;
+  }, [channels]);
+
+  const pinChannelList = useMemo(
+    () => channels.filter((ch) => ch.kind !== 'variable'),
+    [channels],
+  );
+  const varChannelList = useMemo(
+    () => channels.filter((ch) => ch.kind === 'variable'),
+    [channels],
+  );
+  const stringVariables = useMemo(
+    () => variables.filter((v) => v.cType === 'String'),
+    [variables],
   );
 
   // Auto-enable newly discovered channels by default so user sees traces immediately
@@ -172,7 +197,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     };
   }, [active]);
 
-  // Mouse wheel focal zoom (non-passive so scrolling stays inside the oscilloscope)
+  // Mouse wheel focal zoom (non-passive so scrolling stays inside the waveform plot)
   useEffect(() => {
     if (!active) return;
     const wrap = canvasWrapRef.current;
@@ -206,7 +231,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     const ro = new ResizeObserver(update);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [active]);
+  }, [active, showVarsPanel]);
 
   const activeSamples = useMemo(() => {
     const src = frozen && frozenSamples ? frozenSamples : simulator.waveformSamples;
@@ -226,7 +251,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     [activeChannels],
   );
 
-  // Render high-DPI oscilloscope & logic analyzer canvas via extracted renderer
+  // Render high-DPI program-execution waveform Canvas via extracted renderer
   useEffect(() => {
     if (!active) return;
     const canvas = canvasRef.current;
@@ -314,6 +339,47 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     }
   };
 
+  const renderChannelPill = (ch: WaveformChannel) => {
+    const enabled = enabledMap[ch.id] !== false;
+    const color = getChannelColor(ch);
+    const val = latestSample?.values[ch.id];
+    const formattedVal =
+      val === undefined
+        ? '--'
+        : ch.kind === 'digital'
+          ? val > 0
+            ? 'HIGH'
+            : 'LOW'
+          : formatNumericValue(val);
+
+    return (
+      <div
+        key={ch.id}
+        className={`waveform-ch-pill ${enabled ? 'enabled' : 'disabled'}`}
+        style={enabled ? { borderColor: `${color}88` } : undefined}
+      >
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={() => toggleChannel(ch.id)}
+          aria-label={`顯示通道 ${ch.label}`}
+        />
+        <input
+          type="color"
+          className="waveform-color-input"
+          value={color}
+          onChange={(e) => handleColorChange(ch.id, e.target.value)}
+          title={`自訂「${ch.label}」波形顏色`}
+          aria-label={`自訂 ${ch.label} 波形顏色`}
+        />
+        <span className="waveform-ch-label">{ch.label}</span>
+        <span className="waveform-ch-val" style={{ color: enabled ? color : '#64748b' }}>
+          {formattedVal}
+        </span>
+      </div>
+    );
+  };
+
   const simRunning = simulator.snapshot.phase === 'running';
   const simIdle = simulator.snapshot.phase === 'idle';
 
@@ -322,13 +388,13 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       className="waveform-page"
       style={active ? undefined : { display: 'none' }}
       role="region"
-      aria-label="波形顯示視窗"
+      aria-label="程式執行波形與變數視窗"
     >
       {/* Toolbar Header */}
       <div className="waveform-titlebar page-titlebar">
         <div className="waveform-title">
           <Activity size={15} color="#38bdf8" />
-          <span>波形顯示器</span>
+          <span>程式執行波形與變數</span>
           {mode === 'standalone' && projectName && (
             <span className="waveform-sample-badge">{projectName}</span>
           )}
@@ -425,6 +491,19 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
 
           <button
             type="button"
+            className={`waveform-zoom-btn waveform-vars-toggle ${showVarsPanel ? 'active' : ''}`}
+            onClick={() => setShowVarsPanel((prev) => !prev)}
+            title={showVarsPanel ? '隱藏右側程式變數面板' : '顯示右側程式變數面板'}
+            aria-label="切換程式變數面板"
+            aria-pressed={showVarsPanel}
+          >
+            <Eye size={12} />
+            <span>變數</span>
+            <span className="waveform-vars-count">{variables.length}</span>
+          </button>
+
+          <button
+            type="button"
             className={`dock-icon-btn ${frozen ? 'active' : ''}`}
             onClick={toggleFreeze}
             title={frozen ? '取消凍結畫面' : '凍結畫面以便檢視'}
@@ -461,7 +540,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
               type="button"
               className="circuit-tool-btn popout-btn"
               onClick={onPopOut}
-              title="在獨立瀏覽器分頁中開啟波形視窗（與主視窗即時同步）"
+              title="在獨立瀏覽器分頁中開啟程式執行波形視窗（與主視窗即時同步）"
             >
               <ExternalLink size={13} />
               <span>新分頁開啟</span>
@@ -470,95 +549,195 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
         </div>
       </div>
 
-      {/* Channel Selector + Per-Channel Color Picker */}
+      {/* Grouped Channel Selector (程式腳位 vs 變數曲線) */}
       <div className="waveform-channels-bar">
         {channels.length === 0 ? (
           <span className="waveform-no-channels">
             尚無可顯示的數位腳位或數值變數（請加入腳位控制或數值變數積木）
           </span>
         ) : (
-          channels.map((ch) => {
-            const enabled = enabledMap[ch.id] !== false;
-            const color = getChannelColor(ch);
-            const val = latestSample?.values[ch.id];
-            const formattedVal =
-              val === undefined
-                ? '--'
-                : ch.kind === 'digital'
-                  ? val > 0
-                    ? 'HIGH'
-                    : 'LOW'
-                  : Number.isInteger(val)
-                    ? String(val)
-                    : val.toFixed(1);
-
-            return (
-              <div
-                key={ch.id}
-                className={`waveform-ch-pill ${enabled ? 'enabled' : 'disabled'}`}
-                style={enabled ? { borderColor: `${color}88` } : undefined}
-              >
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={() => toggleChannel(ch.id)}
-                  aria-label={`顯示通道 ${ch.label}`}
-                />
-                <input
-                  type="color"
-                  className="waveform-color-input"
-                  value={color}
-                  onChange={(e) => handleColorChange(ch.id, e.target.value)}
-                  title={`自訂「${ch.label}」波形顏色`}
-                  aria-label={`自訂 ${ch.label} 波形顏色`}
-                />
-                <span className="waveform-ch-label">{ch.label}</span>
-                <span className="waveform-ch-val" style={{ color: enabled ? color : '#64748b' }}>
-                  {formattedVal}
-                </span>
+          <>
+            {pinChannelList.length > 0 && (
+              <div className="waveform-ch-group">
+                <span className="waveform-ch-group-label">程式腳位</span>
+                {pinChannelList.map(renderChannelPill)}
               </div>
-            );
-          })
+            )}
+            {varChannelList.length > 0 && (
+              <div className="waveform-ch-group">
+                <span className="waveform-ch-group-label vars">變數曲線</span>
+                {varChannelList.map(renderChannelPill)}
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Oscilloscope Canvas */}
-      <div className="waveform-canvas-wrap" ref={canvasWrapRef}>
-        <canvas
-          ref={canvasRef}
-          className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
-          onMouseDown={handleCanvasMouseDown}
-          onMouseMove={handleCanvasMouseMove}
-          onMouseLeave={() => setHoverIdx(null)}
-          onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
-        />
-        {hoveredSample && (
-          <div className="waveform-tooltip">
-            <div className="waveform-tooltip-head">
-              第 {hoveredSample.step} 步 · {hoveredSample.millis} ms
+      {/* Main Split: Waveform Plot + Live/Cursor Program Variables Panel */}
+      <div className="waveform-main-split">
+        <div className="waveform-canvas-wrap" ref={canvasWrapRef}>
+          <canvas
+            ref={canvasRef}
+            className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
+            onMouseDown={handleCanvasMouseDown}
+            onMouseMove={handleCanvasMouseMove}
+            onMouseLeave={() => setHoverIdx(null)}
+            onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
+          />
+          {hoveredSample && (
+            <div className="waveform-tooltip">
+              <div className="waveform-tooltip-head">
+                第 {hoveredSample.step} 步 · {hoveredSample.millis} ms
+              </div>
+              {activeChannels.map((ch) => {
+                const v = hoveredSample.values[ch.id];
+                const txt =
+                  v === undefined
+                    ? '--'
+                    : ch.kind === 'digital'
+                      ? v > 0
+                        ? 'HIGH (1)'
+                        : 'LOW (0)'
+                      : formatNumericValue(v);
+                return (
+                  <div key={ch.id} className="waveform-tooltip-row">
+                    <span
+                      className="waveform-tooltip-dot"
+                      style={{ background: getChannelColor(ch) }}
+                    />
+                    <span>{ch.label}:</span>
+                    <strong>{txt}</strong>
+                  </div>
+                );
+              })}
+              {stringVariables.map((v) => {
+                const strVal = hoveredSample.stringValues?.[`var:${v.id}`];
+                if (strVal === undefined) return null;
+                return (
+                  <div key={`str-${v.id}`} className="waveform-tooltip-row">
+                    <span
+                      className="waveform-tooltip-dot"
+                      style={{ background: '#94a3b8' }}
+                    />
+                    <span>變數 {v.name}:</span>
+                    <strong>{`"${strVal}"`}</strong>
+                  </div>
+                );
+              })}
             </div>
-            {activeChannels.map((ch) => {
-              const v = hoveredSample.values[ch.id];
-              const txt =
-                v === undefined
-                  ? '--'
-                  : ch.kind === 'digital'
-                    ? v > 0
-                      ? 'HIGH (1)'
-                      : 'LOW (0)'
-                    : String(v);
-              return (
-                <div key={ch.id} className="waveform-tooltip-row">
-                  <span
-                    className="waveform-tooltip-dot"
-                    style={{ background: getChannelColor(ch) }}
-                  />
-                  <span>{ch.label}:</span>
-                  <strong>{txt}</strong>
+          )}
+        </div>
+
+        {showVarsPanel && (
+          <aside className="waveform-vars-panel" aria-label="程式變數監看面板">
+            <div className="waveform-vars-header">
+              <span className="waveform-vars-title">程式變數</span>
+              <span className={`waveform-vars-badge ${hoveredSample ? 'cursor' : ''}`}>
+                {hoveredSample
+                  ? `游標 · 第 ${hoveredSample.step} 步`
+                  : `即時 · 第 ${simulator.snapshot.stepCount} 步`}
+              </span>
+            </div>
+
+            <div className="waveform-vars-body">
+              {variables.length === 0 ? (
+                <div className="waveform-vars-empty">
+                  目前專案尚未建立變數（可從左側「變數」分類新增）
                 </div>
-              );
-            })}
-          </div>
+              ) : (
+                variables.map((v) => {
+                  const isString = v.cType === 'String';
+                  const chId = `var:${v.id}`;
+                  const ch = channelById.get(chId);
+                  const plotted = ch ? enabledMap[chId] !== false : false;
+                  const color = ch ? getChannelColor(ch) : '#94a3b8';
+
+                  const live = simulator.snapshot.variables[v.id];
+                  const justChanged =
+                    !hoveredSample &&
+                    live !== undefined &&
+                    live.changedAtStep > 0 &&
+                    live.changedAtStep === simulator.snapshot.stepCount;
+
+                  let displayVal: string;
+                  let prevDisplay: string | null = null;
+
+                  if (hoveredSample) {
+                    if (isString) {
+                      const sv = hoveredSample.stringValues?.[chId];
+                      displayVal = sv !== undefined ? `"${sv}"` : '--';
+                    } else {
+                      const nv = hoveredSample.values[chId];
+                      displayVal = nv !== undefined ? formatNumericValue(nv) : '--';
+                    }
+                  } else if (live) {
+                    displayVal = isString
+                      ? `"${String(live.value)}"`
+                      : typeof live.value === 'number'
+                        ? formatNumericValue(live.value)
+                        : String(live.value);
+                    if (justChanged && live.prevValue !== null && live.prevValue !== live.value) {
+                      prevDisplay = isString
+                        ? `"${String(live.prevValue)}"`
+                        : typeof live.prevValue === 'number'
+                          ? formatNumericValue(live.prevValue)
+                          : String(live.prevValue);
+                    }
+                  } else {
+                    displayVal = isString ? '""' : '0';
+                  }
+
+                  return (
+                    <div
+                      key={v.id}
+                      className={`waveform-var-row ${justChanged ? 'changed' : ''}`}
+                    >
+                      <div className="waveform-var-meta">
+                        <div className="waveform-var-name-row">
+                          {isString ? (
+                            <span className="waveform-var-text-tag">文字</span>
+                          ) : (
+                            <input
+                              type="checkbox"
+                              checked={plotted}
+                              onChange={() => toggleChannel(chId)}
+                              title={`於波形圖中${plotted ? '隱藏' : '顯示'}變數 ${v.name}`}
+                              aria-label={`繪製變數 ${v.name}`}
+                            />
+                          )}
+                          {!isString && (
+                            <span
+                              className="waveform-var-color-dot"
+                              style={{ background: plotted ? color : '#475569' }}
+                            />
+                          )}
+                          <span className="waveform-var-name" title={v.name}>
+                            {v.name}
+                          </span>
+                          <span className="waveform-var-type">{v.cType}</span>
+                        </div>
+                        {v.cName !== v.name && (
+                          <div className="waveform-var-cname">{v.cName}</div>
+                        )}
+                      </div>
+
+                      <div className="waveform-var-val-wrap">
+                        {prevDisplay !== null && (
+                          <span className="waveform-var-prev">{prevDisplay} →</span>
+                        )}
+                        <span
+                          className="waveform-var-val"
+                          style={!isString && plotted ? { color } : undefined}
+                        >
+                          {displayVal}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
         )}
       </div>
     </div>

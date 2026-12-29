@@ -90,7 +90,9 @@ describe('waveformUtils', () => {
     expect(s1.values['pin:LED_BUILTIN']).toBe(1);
     expect(s1.values['var:v1']).toBe(45);
     expect(s1.values['var:v2']).toBeUndefined();
+    expect(s1.stringValues?.['var:v2']).toBe('hi');
     expect(s2.values['pin:LED_BUILTIN']).toBe(0);
+    expect(s2.stringValues).toBeUndefined();
 
     const range = computeNumericRange([s1, s2], ['var:v1', 'pin:9']);
     expect(range.min).toBeLessThanOrEqual(45);

@@ -31,6 +31,7 @@ import {
 import type { SimSnapshot } from '../simulator/simTypes';
 import { CircuitComponentSvg, type HoveredPinInfo } from './circuit/CircuitComponentSvg';
 import { CircuitToolbar } from './circuit/CircuitToolbar';
+import { OscilloscopePanel, type ScopeProbeInfo } from './circuit/OscilloscopePanel';
 
 export interface CircuitSimControls {
   snapshot: SimSnapshot;
@@ -62,6 +63,7 @@ const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: st
   { type: 'resistor', label: '電阻', desc: '限流保護' },
   { type: 'led', label: 'LED 燈', desc: '發光二極體' },
   { type: 'button', label: '按鈕開關', desc: '微動開關' },
+  { type: 'oscilloscope', label: '示波器 (DSO)', desc: '雙通道真實示波器' },
   // 5016B 教具板專屬元件
   { type: 'dc_motor', label: '減速馬達', desc: '5016B · D2,D3~' },
   { type: 'servo_sg90', label: '伺服馬達 SG90', desc: '5016B · D6~' },
@@ -101,6 +103,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   const [pendingWaypoints, setPendingWaypoints] = useState<WirePoint[]>([]);
   const [cursorSvg, setCursorSvg] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveredPin, setHoveredPin] = useState<HoveredPinInfo | null>(null);
+  const [scopePanelOpen, setScopePanelOpen] = useState(false);
+  const [selectedScopeId, setSelectedScopeId] = useState<string | null>(null);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -323,8 +327,33 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       base.joyY = 512;
       base.pressed = false;
     }
+    if (type === 'oscilloscope') {
+      const existingScopes = circuit.components.filter((c) => c.type === 'oscilloscope').length;
+      base.x = 520 + (existingScopes % 3) * 32;
+      base.y = 40 + (existingScopes % 3) * 28;
+    }
     onChangeCircuit((prev) => ({ ...prev, components: [...prev.components, base] }));
     setSelection({ kind: 'component', id: base.id });
+    if (type === 'oscilloscope') {
+      setSelectedScopeId(base.id);
+      setScopePanelOpen(true);
+    }
+  };
+
+  const handleToggleScope = () => {
+    const scopes = circuit.components.filter((c) => c.type === 'oscilloscope');
+    if (scopes.length === 0) {
+      addComponent('oscilloscope');
+      return;
+    }
+    if (!scopePanelOpen) {
+      if (!selectedScopeId || !scopes.some((s) => s.id === selectedScopeId)) {
+        setSelectedScopeId(scopes[0].id);
+      }
+      setScopePanelOpen(true);
+    } else {
+      setScopePanelOpen(false);
+    }
   };
 
   const handleLoadPreset = (presetId: string) => {
@@ -544,6 +573,96 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     ? solved.netVoltages[`${hoveredPin.componentId}:${hoveredPin.pinId}`]
     : undefined;
 
+  const scopeProbes: ScopeProbeInfo[] = (() => {
+    const scopeComps = circuit.components.filter((c) => c.type === 'oscilloscope');
+    if (scopeComps.length === 0) return [];
+
+    const compMap = new Map(circuit.components.map((c) => [c.id, c]));
+    const pinWires = new Map<string, WireEndpoint[]>();
+    for (const w of circuit.wires) {
+      const k1 = `${w.from.componentId}:${w.from.pinId}`;
+      const k2 = `${w.to.componentId}:${w.to.pinId}`;
+      if (!pinWires.has(k1)) pinWires.set(k1, []);
+      if (!pinWires.has(k2)) pinWires.set(k2, []);
+      pinWires.get(k1)!.push(w.to);
+      pinWires.get(k2)!.push(w.from);
+    }
+
+    const resolvePinInfo = (
+      scopeId: string,
+      pinId: 'CH1' | 'CH2' | 'GND',
+    ): { connected: boolean; label: string } => {
+      const startKey = `${scopeId}:${pinId}`;
+      const directNeighbors = pinWires.get(startKey);
+      if (!directNeighbors || directNeighbors.length === 0) {
+        return { connected: false, label: pinId === 'GND' ? '未接 (預設 0V)' : '未接' };
+      }
+
+      const visited = new Set<string>([startKey]);
+      const queue: WireEndpoint[] = [...directNeighbors];
+      let fallbackLabel: string | null = null;
+
+      while (queue.length > 0 && visited.size < 64) {
+        const ep = queue.shift()!;
+        const k = `${ep.componentId}:${ep.pinId}`;
+        if (visited.has(k)) continue;
+        visited.add(k);
+
+        const comp = compMap.get(ep.componentId);
+        if (!comp) continue;
+        const spec = COMPONENT_SPECS[comp.type];
+        const pinDef = spec?.pins.find((p) => p.id === ep.pinId);
+        const label = `${spec?.name ?? comp.type} · ${pinDef?.label ?? ep.pinId}`;
+
+        if (comp.type !== 'breadboard' && comp.type !== 'oscilloscope') {
+          if (comp.type === 'arduino_uno' || comp.type === 'arduino_nano') {
+            return { connected: true, label };
+          }
+          if (!fallbackLabel) fallbackLabel = label;
+        }
+
+        const nexts = pinWires.get(k);
+        if (nexts) {
+          for (const n of nexts) queue.push(n);
+        }
+
+        if (comp.type === 'breadboard' && pinDef?.breadboardGroup) {
+          for (const bp of spec.pins) {
+            if (bp.breadboardGroup === pinDef.breadboardGroup && bp.id !== pinDef.id) {
+              const bk = `${comp.id}:${bp.id}`;
+              if (!visited.has(bk) && pinWires.has(bk)) {
+                queue.push({ componentId: comp.id, pinId: bp.id });
+              }
+            }
+          }
+        }
+      }
+
+      return { connected: true, label: fallbackLabel ?? '已連接' };
+    };
+
+    return scopeComps.map((sc, idx) => {
+      const ch1Info = resolvePinInfo(sc.id, 'CH1');
+      const ch2Info = resolvePinInfo(sc.id, 'CH2');
+      const gndInfo = resolvePinInfo(sc.id, 'GND');
+      return {
+        scopeId: sc.id,
+        label: scopeComps.length > 1 ? `DSO #${idx + 1}` : 'DSO',
+        ch1Signal: ch1Info.connected ? solved.netSignals?.[`${sc.id}:CH1`] ?? null : null,
+        ch2Signal: ch2Info.connected ? solved.netSignals?.[`${sc.id}:CH2`] ?? null : null,
+        gndVoltage: gndInfo.connected ? solved.netVoltages[`${sc.id}:GND`] ?? 0 : 0,
+        ch1Connected: ch1Info.connected,
+        ch2Connected: ch2Info.connected,
+        gndConnected: gndInfo.connected,
+        ch1SourceLabel: ch1Info.label,
+        ch2SourceLabel: ch2Info.label,
+        gndSourceLabel: gndInfo.label,
+      };
+    });
+  })();
+
+  const effectiveScopePanelOpen = scopePanelOpen && scopeProbes.length > 0;
+
   return (
     <div
       className="circuit-page"
@@ -597,6 +716,9 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
             selectedWire={selectedWire}
             simRunning={simulator.snapshot.phase === 'running'}
             simIdle={simulator.snapshot.phase === 'idle'}
+            scopeOpen={effectiveScopePanelOpen}
+            hasScope={scopeProbes.length > 0}
+            onToggleScope={handleToggleScope}
             onLoadPreset={handleLoadPreset}
             onApplyWireColor={handleApplyWireColor}
             onRunSim={simulator.run}
@@ -666,9 +788,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 <br />• 點選接線後可拖曳中點／折點改走線
                 <br />• 雙擊折點刪除、雙擊接線新增折點
                 <br />• 按住按鈕圓帽即按下，放開即釋放（含機械彈跳）
+                <br />• 新增或雙擊示波器開啟真實示波器面板
               </div>
             </aside>
 
+            <div className="circuit-workspace-col">
             <div className="circuit-canvas-wrap" ref={canvasWrapRef}>
               <div className="circuit-zoom-controls">
                 <button
@@ -814,6 +938,10 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                       onToggleButton={handleToggleButton}
                       onButtonPressStart={handleButtonPressStart}
                       onButtonPressEnd={handleButtonPressEnd}
+                      onOpenScope={(id) => {
+                        setSelectedScopeId(id);
+                        setScopePanelOpen(true);
+                      }}
                     />
                   ))}
 
@@ -835,6 +963,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                         key={wire.id}
                         data-wire-id={wire.id}
                         className="circuit-wire-group"
+                        style={pendingWireFrom ? { pointerEvents: 'none' } : undefined}
                         onMouseDown={(e) => {
                           e.stopPropagation();
                           if (!pendingWireFrom) {
@@ -897,6 +1026,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           fill={wire.color}
                           stroke="#0f172a"
                           strokeWidth={0.8}
+                          style={{ pointerEvents: 'none' }}
                         />
                         <circle
                           cx={p2.x}
@@ -905,6 +1035,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           fill={wire.color}
                           stroke="#0f172a"
                           strokeWidth={0.8}
+                          style={{ pointerEvents: 'none' }}
                         />
 
                         {isSelected &&
@@ -1030,6 +1161,16 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 </g>
               </svg>
             </div>
+            {effectiveScopePanelOpen && (
+              <OscilloscopePanel
+                active={active}
+                scopes={scopeProbes}
+                selectedScopeId={selectedScopeId}
+                onSelectScope={setSelectedScopeId}
+                onClose={() => setScopePanelOpen(false)}
+              />
+            )}
+            </div>
           </div>
 
           <div className="circuit-statusbar">
@@ -1043,6 +1184,12 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     : selectedComp
                       ? (() => {
                           const base = `已選取元件：${COMPONENT_SPECS[selectedComp.type]?.name ?? selectedComp.type}`;
+                          if (selectedComp.type === 'oscilloscope') {
+                            const info = scopeProbes.find((s) => s.scopeId === selectedComp.id);
+                            return info
+                              ? `${base}（CH1: ${info.ch1SourceLabel} · CH2: ${info.ch2SourceLabel} · 雙擊開啟面板）`
+                              : base;
+                          }
                           if (selectedComp.type === 'led') {
                             if (solved.leds[selectedComp.id]?.overcurrent) {
                               return `${base} ⚠️ 警告：LED 未串聯限流電阻！`;

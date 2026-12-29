@@ -32,6 +32,7 @@ interface CircuitComponentSvgProps {
   onToggleButton: (e: React.MouseEvent, compId: string) => void;
   onButtonPressStart: (e: React.MouseEvent, compId: string) => void;
   onButtonPressEnd: () => void;
+  onOpenScope?: (compId: string) => void;
 }
 
 export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
@@ -48,6 +49,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   onToggleButton,
   onButtonPressStart,
   onButtonPressEnd,
+  onOpenScope,
 }) => {
   const spec = COMPONENT_SPECS[comp.type];
   if (!spec) return null;
@@ -440,6 +442,117 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           textAnchor="middle"
         >
           {pressed ? '已按下' : '按住按鈕'}
+        </text>
+      </g>
+    );
+  } else if (comp.type === 'oscilloscope') {
+    const ch1Sig = solved.netSignals?.[`${comp.id}:CH1`] ?? null;
+    const ch2Sig = solved.netSignals?.[`${comp.id}:CH2`] ?? null;
+    const buildMiniTrace = (sig: typeof ch1Sig, baseY: number): string => {
+      if (!sig) return `M 14 ${baseY} L 100 ${baseY}`;
+      if (sig.kind === 'dc') {
+        const norm = Math.max(-1, Math.min(1, sig.dcVoltage / 5));
+        const y = baseY - norm * 10;
+        return `M 14 ${y.toFixed(1)} L 100 ${y.toFixed(1)}`;
+      }
+      const lo = baseY - Math.max(-1, Math.min(1, sig.lowVoltage / 5)) * 10;
+      const hi = baseY - Math.max(-1, Math.min(1, sig.highVoltage / 5)) * 10;
+      const duty = Math.max(0.12, Math.min(0.88, sig.dutyCycle));
+      const period = 28;
+      const hiW = period * duty;
+      const parts: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const sx = 14 + i * period;
+        const midX = sx + hiW;
+        const ex = sx + period;
+        if (i === 0) parts.push(`M ${sx.toFixed(1)} ${lo.toFixed(1)}`);
+        parts.push(
+          `L ${sx.toFixed(1)} ${hi.toFixed(1)}`,
+          `L ${midX.toFixed(1)} ${hi.toFixed(1)}`,
+          `L ${midX.toFixed(1)} ${lo.toFixed(1)}`,
+          `L ${Math.min(100, ex).toFixed(1)} ${lo.toFixed(1)}`,
+        );
+      }
+      return parts.join(' ');
+    };
+    const ch1Active = Boolean(ch1Sig && (ch1Sig.kind !== 'dc' || Math.abs(ch1Sig.dcVoltage) > 0.05));
+    const ch2Active = Boolean(ch2Sig && (ch2Sig.kind !== 'dc' || Math.abs(ch2Sig.dcVoltage) > 0.05));
+
+    body = (
+      <g
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onOpenScope?.(comp.id);
+        }}
+        style={{ cursor: 'pointer' }}
+      >
+        <title>雙擊開啟數位示波器面板</title>
+        {/* Chassis */}
+        <rect
+          x={2}
+          y={2}
+          width={148}
+          height={94}
+          rx={8}
+          fill="#1e293b"
+          stroke={isSelected ? '#38bdf8' : '#475569'}
+          strokeWidth={isSelected ? 2.5 : 1.8}
+        />
+        {/* Recessed front bezel */}
+        <rect x={8} y={8} width={136} height={68} rx={5} fill="#0f172a" stroke="#334155" strokeWidth={1} />
+        {/* LCD CRT screen */}
+        <rect x={12} y={13} width={90} height={52} rx={3} fill="#06101c" stroke="#1e3a5f" strokeWidth={1} />
+        {/* Mini 5x4 graticule */}
+        {[30, 48, 66, 84].map((gx) => (
+          <line key={`sgx-${gx}`} x1={gx} y1={13} x2={gx} y2={65} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
+        ))}
+        {[26, 39, 52].map((gy) => (
+          <line key={`sgy-${gy}`} x1={12} y1={gy} x2={102} y2={gy} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
+        ))}
+        {/* Live mini waveform traces */}
+        <path
+          d={buildMiniTrace(ch1Sig, 35)}
+          fill="none"
+          stroke="#facc15"
+          strokeWidth={1.5}
+          opacity={ch1Active ? 0.95 : 0.45}
+        />
+        <path
+          d={buildMiniTrace(ch2Sig, 50)}
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth={1.4}
+          opacity={ch2Active ? 0.95 : 0.4}
+        />
+        {/* Right-side decorative knobs & buttons */}
+        <circle cx={116} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
+        <line x1={116} y1={22} x2={119} y2={18.5} stroke="#facc15" strokeWidth={1.2} />
+        <circle cx={133} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
+        <line x1={133} y1={22} x2={130} y2={18.5} stroke="#38bdf8" strokeWidth={1.2} />
+        <circle cx={124} cy={41} r={8} fill="#334155" stroke="#94a3b8" strokeWidth={1} />
+        <line x1={124} y1={41} x2={124} y2={35} stroke="#f8fafc" strokeWidth={1.4} />
+        <rect x={109} y={55} width={13} height={7} rx={1.5} fill="#10b981" />
+        <rect x={126} y={55} width={13} height={7} rx={1.5} fill="#475569" />
+        {/* Model & status LED */}
+        <circle cx={18} cy={71} r={2.2} fill={simActive ? '#22c55e' : '#64748b'} />
+        <text x={24} y={73.5} fill="#cbd5e1" fontSize={7.2} fontWeight={800} fontFamily="monospace">
+          DSO-2CH
+        </text>
+        <text x={140} y={73.5} fill="#64748b" fontSize={6.2} textAnchor="end">
+          雙擊開啟示波器
+        </text>
+        {/* BNC terminal labels & rings aligned to pins (34,96), (76,96), (118,96) */}
+        <circle cx={34} cy={96} r={7} fill="#0f172a" stroke="#facc15" strokeWidth={1.6} />
+        <text x={34} y={85} fill="#facc15" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
+          CH1
+        </text>
+        <circle cx={76} cy={96} r={7} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.6} />
+        <text x={76} y={85} fill="#38bdf8" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
+          CH2
+        </text>
+        <circle cx={118} cy={96} r={7} fill="#0f172a" stroke="#94a3b8" strokeWidth={1.6} />
+        <text x={118} y={85} fill="#cbd5e1" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
+          GND
         </text>
       </g>
     );

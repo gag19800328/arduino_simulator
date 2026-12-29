@@ -64,6 +64,7 @@ export interface WaveformSample {
   step: number;
   millis: number;
   values: Record<string, number>;
+  stringValues?: Record<string, string>;
 }
 
 export const DEFAULT_WAVEFORM_COLORS = [
@@ -144,10 +145,11 @@ export function collectWaveformChannels(
 }
 
 /**
- * Extracts a single numeric sample point from a simulator snapshot.
+ * Extracts a single numeric sample point (plus optional String variable snapshots) from a simulator snapshot.
  */
 export function extractWaveformSample(snapshot: SimSnapshot): WaveformSample {
   const values: Record<string, number> = {};
+  let stringValues: Record<string, string> | undefined;
 
   for (const [pin, state] of Object.entries(snapshot.pins)) {
     values[`pin:${pin}`] = state.value;
@@ -157,14 +159,21 @@ export function extractWaveformSample(snapshot: SimSnapshot): WaveformSample {
     if (state.cType !== 'String') {
       const n = typeof state.value === 'boolean' ? (state.value ? 1 : 0) : Number(state.value);
       values[`var:${varId}`] = Number.isFinite(n) ? n : 0;
+    } else {
+      if (!stringValues) stringValues = {};
+      stringValues[`var:${varId}`] = String(state.value);
     }
   }
 
-  return {
+  const sample: WaveformSample = {
     step: snapshot.stepCount,
     millis: snapshot.virtualMillis,
     values,
   };
+  if (stringValues) {
+    sample.stringValues = stringValues;
+  }
+  return sample;
 }
 
 /**

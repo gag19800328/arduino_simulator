@@ -19,7 +19,8 @@ export type CircuitComponentType =
   | 'hall_sensor'
   | 'light_bh1750'
   | 'dht11'
-  | 'joystick';
+  | 'joystick'
+  | 'oscilloscope';
 
 export type LedColorName = 'red' | 'green' | 'yellow' | 'blue' | 'white';
 
@@ -597,6 +598,17 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
       { id: 'VRX', label: 'VRX (A0)', x: 6, y: 42 },
       { id: 'VRY', label: 'VRY (A1)', x: 6, y: 56 },
       { id: 'SW', label: 'SW (D7)', x: 6, y: 70 },
+    ],
+  },
+  oscilloscope: {
+    type: 'oscilloscope',
+    name: '示波器 (DSO)',
+    width: 152,
+    height: 102,
+    pins: [
+      { id: 'CH1', label: 'CH1 黃色探棒（通道 1）', x: 34, y: 96 },
+      { id: 'CH2', label: 'CH2 青色探棒（通道 2）', x: 76, y: 96 },
+      { id: 'GND', label: 'GND 接地參考夾', x: 118, y: 96 },
     ],
   },
 };

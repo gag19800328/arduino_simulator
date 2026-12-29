@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pause, Play, RotateCw, Square, StepForward, Trash2 } from 'lucide-react';
+import { Activity, Pause, Play, RotateCw, Square, StepForward, Trash2 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../../circuit/circuitPresets';
 import {
   LED_COLOR_MAP,
@@ -17,6 +17,9 @@ interface CircuitToolbarProps {
   selectedWire: CircuitWire | null;
   simRunning: boolean;
   simIdle: boolean;
+  scopeOpen?: boolean;
+  hasScope?: boolean;
+  onToggleScope?: () => void;
   onLoadPreset: (presetId: string) => void;
   onApplyWireColor: (hex: string) => void;
   onRunSim: () => void;
@@ -39,6 +42,9 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   selectedWire,
   simRunning,
   simIdle,
+  scopeOpen = false,
+  hasScope = false,
+  onToggleScope,
   onLoadPreset,
   onApplyWireColor,
   onRunSim,
@@ -150,6 +156,22 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
           停止
         </button>
       </div>
+
+      {onToggleScope && (
+        <>
+          <div className="circuit-divider" />
+          <button
+            type="button"
+            className={`circuit-tool-btn ${scopeOpen ? 'active' : ''}`}
+            onClick={onToggleScope}
+            aria-pressed={scopeOpen}
+            title={hasScope ? (scopeOpen ? '隱藏數位示波器面板' : '開啟數位示波器面板') : '新增並開啟數位示波器 (DSO)'}
+          >
+            <Activity size={13} />
+            示波器
+          </button>
+        </>
+      )}
 
       {(selectedComp || selectedWire) && (
         <>
@@ -292,7 +314,8 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
             {selectedComp &&
               selectedComp.type !== 'arduino_uno' &&
               selectedComp.type !== 'arduino_nano' &&
-              selectedComp.type !== 'breadboard' && (
+              selectedComp.type !== 'breadboard' &&
+              selectedComp.type !== 'oscilloscope' && (
                 <>
                   <button
                     type="button"

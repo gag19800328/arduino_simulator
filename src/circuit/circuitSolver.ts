@@ -42,6 +42,22 @@ export interface CircuitWarning {
   componentIds: string[];
 }
 
+export interface NetSignalInfo {
+  dcVoltage: number;
+  kind: 'dc' | 'pwm' | 'tone' | 'servo';
+  highVoltage: number;
+  lowVoltage: number;
+  frequencyHz: number;
+  dutyCycle: number;
+}
+
+export interface CircuitSolverExtraSignals {
+  buzzer?: { pin: string; freq: number; active: boolean } | null;
+  board5016BBuzzerOn?: boolean;
+  board5016BBuzzerFreq?: number;
+  servos?: Record<string, number>;
+}
+
 export interface CircuitSolveResult {
   leds: Record<string, SolvedLedState>;
   modules: Record<string, SolvedModuleState>;
@@ -50,6 +66,7 @@ export interface CircuitSolveResult {
   digitalInputs: Record<string, 0 | 1>; // solved digital voltage levels for Arduino pins
   analogInputs: Record<string, number>; // solved 0..1023 analog levels for A0..A7
   netVoltages: Record<string, number>; // key: `${compId}:${pinId}` -> voltage
+  netSignals?: Record<string, NetSignalInfo>; // key: `${compId}:${pinId}` -> periodic/DC signal info
   warnings: CircuitWarning[];
 }
 
@@ -95,6 +112,14 @@ export interface CircuitTopology {
   allNodeKeys: string[];
 }
 
+interface PeriodicSignalDesc {
+  kind: 'pwm' | 'tone' | 'servo';
+  highVoltage: number;
+  lowVoltage: number;
+  frequencyHz: number;
+  dutyCycle: number;
+}
+
 interface VoltageSource {
   kind: 'dc' | 'pwm';
   voltage: number; // peak voltage (5V for 5V DC / 5V PWM, 3.3V for 3V3, 0V for GND)
@@ -104,6 +129,7 @@ interface VoltageSource {
   compId: string;
   arduinoPin?: string;
   isPowerRail?: boolean;
+  periodic?: PeriodicSignalDesc;
 }
 
 const PIN_MAX_CURRENT_MA = 40;
@@ -304,9 +330,11 @@ export function solveCircuitFromTopology(
   topology: CircuitTopology,
   arduinoPins: Record<string, SimPinState>,
   simActive: boolean,
+  extraSignals?: CircuitSolverExtraSignals,
 ): CircuitSolveResult {
   const warnings: CircuitWarning[] = [];
   const netSources = new Map<string, VoltageSource[]>();
+  const netPeriodic = new Map<string, PeriodicSignalDesc>();
   const weakPullups = new Set<string>();
   const arduinoPinToNet = new Map<string, string>();
   const netToArduinoPin = new Map<string, string>();
@@ -364,8 +392,56 @@ export function solveCircuitFromTopology(
         netToArduinoPin.set(ref.net, ref.arduinoPin);
       }
       const state = effectivePinState(ref.arduinoPin);
+      const toneMatch =
+        simActive &&
+        extraSignals?.buzzer?.active &&
+        extraSignals.buzzer.pin === ref.arduinoPin;
+      const b5016BuzzerMatch =
+        simActive &&
+        extraSignals?.board5016BBuzzerOn &&
+        ref.arduinoPin === '8';
+      const servoAngleFromExtra =
+        simActive && extraSignals?.servos?.[ref.arduinoPin] !== undefined
+          ? extraSignals.servos[ref.arduinoPin]
+          : undefined;
+
+      if (simActive && (toneMatch || b5016BuzzerMatch)) {
+        const freq = Math.max(
+          20,
+          toneMatch ? extraSignals!.buzzer!.freq : (extraSignals?.board5016BBuzzerFreq ?? 1000),
+        );
+        netPeriodic.set(ref.net, {
+          kind: 'tone',
+          highVoltage: 5,
+          lowVoltage: 0,
+          frequencyHz: freq,
+          dutyCycle: 0.5,
+        });
+      }
+
       if (simActive && state) {
-        if (state.mode === 'OUTPUT') {
+        if (state.mode === 'SERVO' || (servoAngleFromExtra !== undefined && !toneMatch && !b5016BuzzerMatch)) {
+          const angle = Math.max(0, Math.min(180, state.mode === 'SERVO' ? state.value : servoAngleFromExtra!));
+          const duty = (0.5 + (angle / 180) * 2.0) / 20;
+          const periodic: PeriodicSignalDesc = {
+            kind: 'servo',
+            highVoltage: 5,
+            lowVoltage: 0,
+            frequencyHz: 50,
+            dutyCycle: duty,
+          };
+          netPeriodic.set(ref.net, periodic);
+          pushSource(ref.net, {
+            kind: 'pwm',
+            voltage: 5,
+            dutyCycle: duty,
+            avgVoltage: 5 * duty,
+            label: `D${ref.arduinoPin} (Servo ${Math.round(angle)}°)`,
+            compId: ref.compId,
+            arduinoPin: ref.arduinoPin,
+            periodic,
+          });
+        } else if (state.mode === 'OUTPUT') {
           const isHigh = state.value > 0;
           pushSource(ref.net, {
             kind: 'dc',
@@ -375,9 +451,19 @@ export function solveCircuitFromTopology(
             label: `D${ref.arduinoPin} (${isHigh ? 'HIGH' : 'LOW'})`,
             compId: ref.compId,
             arduinoPin: ref.arduinoPin,
+            ...(netPeriodic.has(ref.net) ? { periodic: netPeriodic.get(ref.net) } : {}),
           });
         } else if (state.mode === 'PWM') {
           const duty = Math.max(0, Math.min(255, state.value)) / 255;
+          const freq = ref.arduinoPin === '5' || ref.arduinoPin === '6' ? 980 : 490;
+          const periodic: PeriodicSignalDesc = {
+            kind: 'pwm',
+            highVoltage: 5,
+            lowVoltage: 0,
+            frequencyHz: freq,
+            dutyCycle: duty,
+          };
+          netPeriodic.set(ref.net, periodic);
           pushSource(ref.net, {
             kind: 'pwm',
             voltage: 5,
@@ -386,10 +472,32 @@ export function solveCircuitFromTopology(
             label: `D${ref.arduinoPin} (PWM ${Math.round(duty * 100)}%)`,
             compId: ref.compId,
             arduinoPin: ref.arduinoPin,
+            periodic,
           });
         } else if (state.mode === 'INPUT_PULLUP') {
           weakPullups.add(ref.net);
         }
+      } else if (simActive && servoAngleFromExtra !== undefined) {
+        const angle = Math.max(0, Math.min(180, servoAngleFromExtra));
+        const duty = (0.5 + (angle / 180) * 2.0) / 20;
+        const periodic: PeriodicSignalDesc = {
+          kind: 'servo',
+          highVoltage: 5,
+          lowVoltage: 0,
+          frequencyHz: 50,
+          dutyCycle: duty,
+        };
+        netPeriodic.set(ref.net, periodic);
+        pushSource(ref.net, {
+          kind: 'pwm',
+          voltage: 5,
+          dutyCycle: duty,
+          avgVoltage: 5 * duty,
+          label: `D${ref.arduinoPin} (Servo ${Math.round(angle)}°)`,
+          compId: ref.compId,
+          arduinoPin: ref.arduinoPin,
+          periodic,
+        });
       } else if (state?.mode === 'INPUT_PULLUP') {
         weakPullups.add(ref.net);
       }
@@ -919,14 +1027,56 @@ export function solveCircuitFromTopology(
           : 0
       : 0;
 
-  // Map per-pin voltages for tooltip inspection
+  // Map per-pin voltages and periodic/DC signal descriptors for tooltip & oscilloscope probes
   const netVoltages: Record<string, number> = {};
+  const netSignals: Record<string, NetSignalInfo> = {};
   for (const k of topology.allNodeKeys) {
     const net = topology.nodeToNet.get(k);
     if (!net) continue;
+    const directPeriodic = netPeriodic.get(net);
     const v = voltage.get(net);
     if (v !== undefined) {
       netVoltages[k] = Math.round(v * 100) / 100;
+    }
+    if (directPeriodic) {
+      const dcV = v !== undefined ? v : directPeriodic.highVoltage * directPeriodic.dutyCycle;
+      netSignals[k] = {
+        dcVoltage: Math.round(dcV * 1000) / 1000,
+        kind: directPeriodic.kind,
+        highVoltage: directPeriodic.highVoltage,
+        lowVoltage: directPeriodic.lowVoltage,
+        frequencyHz: directPeriodic.frequencyHz,
+        dutyCycle: directPeriodic.dutyCycle,
+      };
+    } else if (v !== undefined) {
+      let emittedPeriodic = false;
+      if (!strongVoltage.has(net) && v > 0.01) {
+        const bestSrc = findBestSource(net, true);
+        const p = bestSrc?.source.periodic;
+        if (p && p.dutyCycle > 0.01) {
+          const attHigh = Math.min(p.highVoltage, v / p.dutyCycle);
+          netSignals[k] = {
+            dcVoltage: Math.round(v * 1000) / 1000,
+            kind: p.kind,
+            highVoltage: Math.round(attHigh * 1000) / 1000,
+            lowVoltage: p.lowVoltage,
+            frequencyHz: p.frequencyHz,
+            dutyCycle: p.dutyCycle,
+          };
+          emittedPeriodic = true;
+        }
+      }
+      if (!emittedPeriodic) {
+        const rounded = Math.round(v * 1000) / 1000;
+        netSignals[k] = {
+          dcVoltage: rounded,
+          kind: 'dc',
+          highVoltage: rounded,
+          lowVoltage: rounded,
+          frequencyHz: 0,
+          dutyCycle: 1,
+        };
+      }
     }
   }
 
@@ -938,6 +1088,7 @@ export function solveCircuitFromTopology(
     digitalInputs,
     analogInputs,
     netVoltages,
+    netSignals,
     warnings,
   };
 }
@@ -949,7 +1100,8 @@ export function solveCircuit(
   circuit: CircuitState,
   arduinoPins: Record<string, SimPinState>,
   simActive: boolean,
+  extraSignals?: CircuitSolverExtraSignals,
 ): CircuitSolveResult {
   const topology = buildCircuitTopology(circuit);
-  return solveCircuitFromTopology(topology, arduinoPins, simActive);
+  return solveCircuitFromTopology(topology, arduinoPins, simActive, extraSignals);
 }

@@ -328,8 +328,21 @@ export function useArduinoSimulator(
     }
     const topo = buildCircuitTopology(circuitState);
     const active = snapshot.phase === 'running' || snapshot.phase === 'paused';
-    return solveCircuitFromTopology(topo, snapshot.pins, active);
-  }, [circuitState, snapshot.pins, snapshot.phase]);
+    return solveCircuitFromTopology(topo, snapshot.pins, active, {
+      buzzer: snapshot.buzzer,
+      board5016BBuzzerOn: snapshot.board5016B.buzzerOn,
+      board5016BBuzzerFreq: snapshot.board5016B.buzzerFreq,
+      servos: snapshot.servos,
+    });
+  }, [
+    circuitState,
+    snapshot.pins,
+    snapshot.phase,
+    snapshot.buzzer,
+    snapshot.board5016B.buzzerOn,
+    snapshot.board5016B.buzzerFreq,
+    snapshot.servos,
+  ]);
 
   // Clean up timer on unmount
   useEffect(() => clearTimer, [clearTimer]);
