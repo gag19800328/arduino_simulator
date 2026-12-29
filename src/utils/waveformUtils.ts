@@ -100,6 +100,7 @@ export function collectWaveformChannels(
   const pinOrder = new Map<string, WaveformChannelKind>();
   for (const p of usedPins) {
     const livePin = snapshot.pins[p.pin];
+    if (p.mode === 'I2C' && !livePin) continue;
     const kind: WaveformChannelKind =
       livePin?.mode === 'PWM' || livePin?.mode === 'SERVO' || p.mode === 'ANALOG_IN' || p.mode === 'SERVO'
         ? 'analog'

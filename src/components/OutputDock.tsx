@@ -64,6 +64,7 @@ interface OutputDockProps {
   simulator: SimulatorState;
   usedPins: PinUsage[];
   usesUltrasonic: boolean;
+  usesBoard5016B?: boolean;
   selectedPort: string;
   selectedBoardLabel: string;
   cliAvailable: boolean;
@@ -76,6 +77,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
   simulator,
   usedPins,
   usesUltrasonic,
+  usesBoard5016B = false,
   selectedPort,
   selectedBoardLabel,
   cliAvailable,
@@ -232,7 +234,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
   const simSnap = simulator.snapshot;
   const simActive = simSnap.phase === 'running' || simSnap.phase === 'paused';
   const digitalInputPins = usedPins
-    .filter((p) => p.mode === 'INPUT' || p.mode === 'INPUT_PULLUP')
+    .filter((p) => (p.mode === 'INPUT' || p.mode === 'INPUT_PULLUP') && !p.managedByBoard5016B)
     .map((p) => p.pin);
   const analogInputPins = usedPins
     .filter((p) => p.mode === 'ANALOG_IN')
@@ -663,8 +665,34 @@ export const OutputDock: React.FC<OutputDockProps> = ({
             {(Object.keys(simSnap.pins).length > 0 ||
               digitalInputPins.length > 0 ||
               analogInputPins.length > 0 ||
-              usesUltrasonic) && (
+              usesUltrasonic ||
+              (usesBoard5016B && simActive)) && (
               <div className="sim-hardware-strip">
+                {usesBoard5016B && simActive && (
+                  <>
+                    <span
+                      className={`sim-hw-chip ${simSnap.board5016B.motorSpeed !== 0 ? 'on' : 'off'}`}
+                    >
+                      馬達:{' '}
+                      {simSnap.board5016B.motorSpeed === 0
+                        ? '停止'
+                        : simSnap.board5016B.motorSpeed > 0
+                          ? `正轉 ${simSnap.board5016B.motorSpeed}`
+                          : `反轉 ${Math.abs(simSnap.board5016B.motorSpeed)}`}
+                    </span>
+                    <span className="sim-hw-chip on">
+                      伺服: {simSnap.board5016B.servoAngle}°
+                    </span>
+                    <span
+                      className={`sim-hw-chip ${simSnap.board5016B.buzzerOn ? 'on' : 'off'}`}
+                    >
+                      蜂鳴器:{' '}
+                      {simSnap.board5016B.buzzerOn
+                        ? `鳴叫 ${simSnap.board5016B.buzzerFreq} Hz`
+                        : '靜音'}
+                    </span>
+                  </>
+                )}
                 {Object.values(simSnap.pins).map((p) => {
                   const isLed = p.pin === 'LED_BUILTIN' || p.pin === '13';
                   const isOn = p.value > 0;

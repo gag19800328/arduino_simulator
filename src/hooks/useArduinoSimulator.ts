@@ -95,37 +95,76 @@ export function useArduinoSimulator(
             const solved = solveCircuitFromTopology(topo, pins, true);
             return solved.analogInputs[pin];
           },
-          readUltrasonicCm() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'ultrasonic_hcsr04');
-            return c?.distanceCm;
+          readUltrasonicCm(trigPin = 'A2', echoPin = 'A3', pins) {
+            const state = circuitStateRef.current;
+            const sensorsList = state.components.filter((x) => x.type === 'ultrasonic_hcsr04');
+            if (sensorsList.length === 0) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            const matched = sensorsList.find((c) => {
+              const mod = solved.modules[c.id];
+              return (
+                mod?.powered &&
+                mod.connectedPins.TRIG === trigPin &&
+                mod.connectedPins.ECHO === echoPin
+              );
+            });
+            return matched ? (matched.distanceCm ?? 25) : -1;
           },
-          readHall() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'hall_sensor');
-            return c?.hallValue;
+          readHall(pins) {
+            const state = circuitStateRef.current;
+            if (!state.components.some((x) => x.type === 'hall_sensor')) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            return solved.analogInputs.A6 ?? 0;
           },
-          readLightLux() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'light_bh1750');
-            return c?.lux;
+          readLightLux(pins) {
+            const state = circuitStateRef.current;
+            const sensorsList = state.components.filter((x) => x.type === 'light_bh1750');
+            if (sensorsList.length === 0) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            const active = sensorsList.find((c) => solved.modules[c.id]?.active);
+            return active ? (active.lux ?? 350) : -1;
           },
-          readTemperatureC() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'dht11');
-            return c?.temperature;
+          readTemperatureC(pins) {
+            const state = circuitStateRef.current;
+            const sensorsList = state.components.filter((x) => x.type === 'dht11');
+            if (sensorsList.length === 0) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            const active = sensorsList.find((c) => solved.modules[c.id]?.active);
+            return active ? (active.temperature ?? 25) : -1;
           },
-          readHumidity() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'dht11');
-            return c?.humidity;
+          readHumidity(pins) {
+            const state = circuitStateRef.current;
+            const sensorsList = state.components.filter((x) => x.type === 'dht11');
+            if (sensorsList.length === 0) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            const active = sensorsList.find((c) => solved.modules[c.id]?.active);
+            return active ? (active.humidity ?? 60) : -1;
           },
-          readJoystickX() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
-            return c?.joyX;
+          readJoystickX(pins) {
+            const state = circuitStateRef.current;
+            if (!state.components.some((x) => x.type === 'joystick')) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            return solved.analogInputs.A0 ?? 0;
           },
-          readJoystickY() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
-            return c?.joyY;
+          readJoystickY(pins) {
+            const state = circuitStateRef.current;
+            if (!state.components.some((x) => x.type === 'joystick')) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            return solved.analogInputs.A1 ?? 0;
           },
-          readJoystickPressed() {
-            const c = circuitStateRef.current.components.find((x) => x.type === 'joystick');
-            return c ? Boolean(c.pressed) : undefined;
+          readJoystickPressed(pins) {
+            const state = circuitStateRef.current;
+            if (!state.components.some((x) => x.type === 'joystick')) return undefined;
+            const topo = buildCircuitTopology(state);
+            const solved = solveCircuitFromTopology(topo, pins ?? {}, true);
+            return solved.digitalInputs['7'] === 0;
           },
         }
       : undefined;
@@ -283,6 +322,7 @@ export function useArduinoSimulator(
         digitalInputs: {},
         analogInputs: {},
         netVoltages: {},
+        modules: {},
         warnings: [],
       };
     }

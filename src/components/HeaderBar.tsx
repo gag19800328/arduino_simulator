@@ -1,7 +1,5 @@
 import React, { useRef } from 'react';
 import {
-  Activity,
-  CircuitBoard,
   Cpu,
   FileUp,
   FolderOpen,
@@ -18,10 +16,6 @@ interface HeaderBarProps {
   onOpenProjectFile: (file: File) => void;
   onSaveProject: () => void;
   onClearWorkspace: () => void;
-  waveformOpen: boolean;
-  onToggleWaveform: () => void;
-  circuitOpen: boolean;
-  onToggleCircuit: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -32,10 +26,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenProjectFile,
   onSaveProject,
   onClearWorkspace,
-  waveformOpen,
-  onToggleWaveform,
-  circuitOpen,
-  onToggleCircuit,
 }) => {
   const sb3InputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,28 +126,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           <Save size={15} />
           儲存
-        </button>
-
-        <button
-          type="button"
-          className={`header-btn circuit-toggle ${circuitOpen ? 'active' : ''}`}
-          onClick={onToggleCircuit}
-          title="開啟／關閉 Tinkercad 風格電路模擬視窗（Arduino Uno / Nano、麵包板、電阻、LED、按鈕）"
-          aria-pressed={circuitOpen}
-        >
-          <CircuitBoard size={15} />
-          電路模擬
-        </button>
-
-        <button
-          type="button"
-          className={`header-btn waveform-toggle ${waveformOpen ? 'active' : ''}`}
-          onClick={onToggleWaveform}
-          title="開啟／關閉浮動波形顯示視窗（可觀察數位高低準位與變數波形）"
-          aria-pressed={waveformOpen}
-        >
-          <Activity size={15} />
-          波形視窗
         </button>
 
         <button

@@ -1,18 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ChevronDown,
-  ChevronUp,
+  ExternalLink,
   Pause,
   Play,
   RotateCcw,
   Snowflake,
+  Square,
   StepForward,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerator';
-import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
+import type { SimSnapshot } from '../simulator/simTypes';
 import {
   DEFAULT_WAVEFORM_VIEWPORT,
   collectWaveformChannels,
@@ -32,11 +31,17 @@ import {
   WAVEFORM_PAD_RIGHT,
 } from './waveform/waveformRenderer';
 
-type SimulatorState = ReturnType<typeof useArduinoSimulator>;
+export interface WaveformSimControls {
+  snapshot: SimSnapshot;
+  waveformSamples: WaveformSample[];
+  run: () => void;
+  pause: () => void;
+  step: () => void;
+  stop: () => void;
+  clearWaveform: () => void;
+}
 
 const STORAGE_COLORS = 'arduino_scratch_waveform_colors_v1';
-const MIN_WIDTH = 460;
-const MIN_HEIGHT = 310;
 
 function loadSavedColors(): Record<string, string> {
   try {
@@ -52,26 +57,26 @@ function loadSavedColors(): Record<string, string> {
 }
 
 interface WaveformWindowProps {
-  open: boolean;
-  onClose: () => void;
-  simulator: SimulatorState;
+  active: boolean;
+  mode?: 'tab' | 'standalone';
+  onPopOut?: () => void;
+  syncConnected?: boolean;
+  projectName?: string;
+  simulator: WaveformSimControls;
   usedPins: PinUsage[];
   variables: DeclaredVariableInfo[];
 }
 
 export const WaveformWindow: React.FC<WaveformWindowProps> = ({
-  open,
-  onClose,
+  active,
+  mode = 'tab',
+  onPopOut,
+  syncConnected = false,
+  projectName,
   simulator,
   usedPins,
   variables,
 }) => {
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
-    x: Math.max(24, Math.min(window.innerWidth - 680, Math.round(window.innerWidth * 0.42))),
-    y: 78,
-  }));
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 640, h: 430 });
-  const [minimized, setMinimized] = useState(false);
   const [frozen, setFrozen] = useState(false);
   const [frozenSamples, setFrozenSamples] = useState<WaveformSample[] | null>(null);
   const [windowPoints, setWindowPoints] = useState<number>(120);
@@ -84,22 +89,12 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
-  const [canvasBox, setCanvasBox] = useState<{ w: number; h: number }>({ w: 580, h: 220 });
+  const [canvasBox, setCanvasBox] = useState<{ w: number; h: number }>({ w: 580, h: 260 });
 
   const panRef = useRef<{
     startClientX: number;
     origViewport: WaveformViewport;
     plotW: number;
-  } | null>(null);
-
-  const dragRef = useRef<{
-    mode: 'move' | 'resize';
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-    origH: number;
   } | null>(null);
 
   const channels = useMemo(
@@ -151,25 +146,10 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     }
   };
 
-  // Drag, resize & waveform horizontal pan pointer handling
+  // Waveform horizontal pan pointer handling
   useEffect(() => {
+    if (!active) return;
     const handleMouseMove = (e: MouseEvent) => {
-      const drag = dragRef.current;
-      if (drag) {
-        if (drag.mode === 'move') {
-          const nextX = Math.max(8, Math.min(window.innerWidth - 160, drag.origX + (e.clientX - drag.startX)));
-          const nextY = Math.max(8, Math.min(window.innerHeight - 48, drag.origY + (e.clientY - drag.startY)));
-          setPos({ x: nextX, y: nextY });
-        } else {
-          const maxW = Math.max(MIN_WIDTH, window.innerWidth - drag.origX - 12);
-          const maxH = Math.max(MIN_HEIGHT, window.innerHeight - drag.origY - 12);
-          const nextW = Math.max(MIN_WIDTH, Math.min(maxW, drag.origW + (e.clientX - drag.startX)));
-          const nextH = Math.max(MIN_HEIGHT, Math.min(maxH, drag.origH + (e.clientY - drag.startY)));
-          setSize({ w: nextW, h: nextH });
-        }
-        return;
-      }
-
       const pr = panRef.current;
       if (pr) {
         const deltaPlotRatio = (e.clientX - pr.startClientX) / pr.plotW;
@@ -178,7 +158,6 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     };
 
     const handleMouseUp = () => {
-      dragRef.current = null;
       if (panRef.current) {
         panRef.current = null;
         setIsPanning(false);
@@ -191,11 +170,11 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, []);
+  }, [active]);
 
   // Mouse wheel focal zoom (non-passive so scrolling stays inside the oscilloscope)
   useEffect(() => {
-    if (!open || minimized) return;
+    if (!active) return;
     const wrap = canvasWrapRef.current;
     if (!wrap) return;
     const handleWheel = (e: WheelEvent) => {
@@ -210,11 +189,11 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     };
     wrap.addEventListener('wheel', handleWheel, { passive: false });
     return () => wrap.removeEventListener('wheel', handleWheel);
-  }, [open, minimized]);
+  }, [active]);
 
   // Track canvas container size
   useEffect(() => {
-    if (!open || minimized) return;
+    if (!active) return;
     const wrap = canvasWrapRef.current;
     if (!wrap) return;
     const update = () => {
@@ -227,7 +206,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     const ro = new ResizeObserver(update);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [open, minimized, size.w, size.h]);
+  }, [active]);
 
   const activeSamples = useMemo(() => {
     const src = frozen && frozenSamples ? frozenSamples : simulator.waveformSamples;
@@ -249,7 +228,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
 
   // Render high-DPI oscilloscope & logic analyzer canvas via extracted renderer
   useEffect(() => {
-    if (!open || minimized) return;
+    if (!active) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     renderWaveformCanvas({
@@ -267,8 +246,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    open,
-    minimized,
+    active,
     canvasBox,
     activeChannels,
     digitalChannels,
@@ -279,8 +257,6 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     customColors,
     hoverIdx,
   ]);
-
-  if (!open) return null;
 
   const latestSample = activeSamples.length > 0 ? activeSamples[activeSamples.length - 1] : null;
   const hoveredSample =
@@ -339,39 +315,23 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   };
 
   const simRunning = simulator.snapshot.phase === 'running';
+  const simIdle = simulator.snapshot.phase === 'idle';
 
   return (
     <div
-      className={`waveform-window ${minimized ? 'minimized' : ''}`}
-      style={{
-        left: `${pos.x}px`,
-        top: `${pos.y}px`,
-        width: `${size.w}px`,
-        height: minimized ? 'auto' : `${size.h}px`,
-      }}
-      role="dialog"
+      className="waveform-page"
+      style={active ? undefined : { display: 'none' }}
+      role="region"
       aria-label="波形顯示視窗"
     >
-      {/* Draggable Title Bar */}
-      <div
-        className="waveform-titlebar"
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest('button, select, input')) return;
-          e.preventDefault();
-          dragRef.current = {
-            mode: 'move',
-            startX: e.clientX,
-            startY: e.clientY,
-            origX: pos.x,
-            origY: pos.y,
-            origW: size.w,
-            origH: size.h,
-          };
-        }}
-      >
+      {/* Toolbar Header */}
+      <div className="waveform-titlebar page-titlebar">
         <div className="waveform-title">
           <Activity size={15} color="#38bdf8" />
           <span>波形顯示器</span>
+          {mode === 'standalone' && projectName && (
+            <span className="waveform-sample-badge">{projectName}</span>
+          )}
           <span className="waveform-sample-badge">
             {activeSamples.length} 點{frozen ? ' · 已凍結' : ''}
           </span>
@@ -407,6 +367,16 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
             aria-label="單步執行"
           >
             <StepForward size={13} />
+          </button>
+          <button
+            type="button"
+            className="dock-icon-btn"
+            onClick={simulator.stop}
+            disabled={simIdle}
+            title="停止模擬"
+            aria-label="停止模擬"
+          >
+            <Square size={12} />
           </button>
 
           <div className="waveform-axis-toggle" role="group" aria-label="波形橫軸模式">
@@ -478,142 +448,119 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
             <Trash2 size={13} />
           </button>
 
-          <button
-            type="button"
-            className="dock-icon-btn"
-            onClick={() => setMinimized((m) => !m)}
-            title={minimized ? '展開波形視窗' : '縮小波形視窗'}
-            aria-label={minimized ? '展開波形視窗' : '縮小波形視窗'}
-          >
-            {minimized ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-          </button>
+          {mode === 'standalone' && (
+            <span
+              className={`sync-status-pill ${syncConnected ? 'connected' : 'disconnected'}`}
+            >
+              {syncConnected ? '已與主視窗同步' : '等待主視窗連線…'}
+            </span>
+          )}
 
-          <button
-            type="button"
-            className="dock-icon-btn"
-            onClick={onClose}
-            title="關閉波形視窗"
-            aria-label="關閉波形視窗"
-          >
-            <X size={15} />
-          </button>
+          {mode === 'tab' && onPopOut && (
+            <button
+              type="button"
+              className="circuit-tool-btn popout-btn"
+              onClick={onPopOut}
+              title="在獨立瀏覽器分頁中開啟波形視窗（與主視窗即時同步）"
+            >
+              <ExternalLink size={13} />
+              <span>新分頁開啟</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {!minimized && (
-        <>
-          {/* Channel Selector + Per-Channel Color Picker */}
-          <div className="waveform-channels-bar">
-            {channels.length === 0 ? (
-              <span className="waveform-no-channels">
-                尚無可顯示的數位腳位或數值變數（請加入腳位控制或數值變數積木）
-              </span>
-            ) : (
-              channels.map((ch) => {
-                const enabled = enabledMap[ch.id] !== false;
-                const color = getChannelColor(ch);
-                const val = latestSample?.values[ch.id];
-                const formattedVal =
-                  val === undefined
-                    ? '--'
-                    : ch.kind === 'digital'
-                      ? val > 0
-                        ? 'HIGH'
-                        : 'LOW'
-                      : Number.isInteger(val)
-                        ? String(val)
-                        : val.toFixed(1);
+      {/* Channel Selector + Per-Channel Color Picker */}
+      <div className="waveform-channels-bar">
+        {channels.length === 0 ? (
+          <span className="waveform-no-channels">
+            尚無可顯示的數位腳位或數值變數（請加入腳位控制或數值變數積木）
+          </span>
+        ) : (
+          channels.map((ch) => {
+            const enabled = enabledMap[ch.id] !== false;
+            const color = getChannelColor(ch);
+            const val = latestSample?.values[ch.id];
+            const formattedVal =
+              val === undefined
+                ? '--'
+                : ch.kind === 'digital'
+                  ? val > 0
+                    ? 'HIGH'
+                    : 'LOW'
+                  : Number.isInteger(val)
+                    ? String(val)
+                    : val.toFixed(1);
 
-                return (
-                  <div
-                    key={ch.id}
-                    className={`waveform-ch-pill ${enabled ? 'enabled' : 'disabled'}`}
-                    style={enabled ? { borderColor: `${color}88` } : undefined}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={() => toggleChannel(ch.id)}
-                      aria-label={`顯示通道 ${ch.label}`}
-                    />
-                    <input
-                      type="color"
-                      className="waveform-color-input"
-                      value={color}
-                      onChange={(e) => handleColorChange(ch.id, e.target.value)}
-                      title={`自訂「${ch.label}」波形顏色`}
-                      aria-label={`自訂 ${ch.label} 波形顏色`}
-                    />
-                    <span className="waveform-ch-label">{ch.label}</span>
-                    <span className="waveform-ch-val" style={{ color: enabled ? color : '#64748b' }}>
-                      {formattedVal}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* Oscilloscope Canvas */}
-          <div className="waveform-canvas-wrap" ref={canvasWrapRef}>
-            <canvas
-              ref={canvasRef}
-              className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
-              onMouseDown={handleCanvasMouseDown}
-              onMouseMove={handleCanvasMouseMove}
-              onMouseLeave={() => setHoverIdx(null)}
-              onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
-            />
-            {hoveredSample && (
-              <div className="waveform-tooltip">
-                <div className="waveform-tooltip-head">
-                  第 {hoveredSample.step} 步 · {hoveredSample.millis} ms
-                </div>
-                {activeChannels.map((ch) => {
-                  const v = hoveredSample.values[ch.id];
-                  const txt =
-                    v === undefined
-                      ? '--'
-                      : ch.kind === 'digital'
-                        ? v > 0
-                          ? 'HIGH (1)'
-                          : 'LOW (0)'
-                        : String(v);
-                  return (
-                    <div key={ch.id} className="waveform-tooltip-row">
-                      <span
-                        className="waveform-tooltip-dot"
-                        style={{ background: getChannelColor(ch) }}
-                      />
-                      <span>{ch.label}:</span>
-                      <strong>{txt}</strong>
-                    </div>
-                  );
-                })}
+            return (
+              <div
+                key={ch.id}
+                className={`waveform-ch-pill ${enabled ? 'enabled' : 'disabled'}`}
+                style={enabled ? { borderColor: `${color}88` } : undefined}
+              >
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={() => toggleChannel(ch.id)}
+                  aria-label={`顯示通道 ${ch.label}`}
+                />
+                <input
+                  type="color"
+                  className="waveform-color-input"
+                  value={color}
+                  onChange={(e) => handleColorChange(ch.id, e.target.value)}
+                  title={`自訂「${ch.label}」波形顏色`}
+                  aria-label={`自訂 ${ch.label} 波形顏色`}
+                />
+                <span className="waveform-ch-label">{ch.label}</span>
+                <span className="waveform-ch-val" style={{ color: enabled ? color : '#64748b' }}>
+                  {formattedVal}
+                </span>
               </div>
-            )}
-          </div>
+            );
+          })
+        )}
+      </div>
 
-          {/* Corner Resize Handle */}
-          <div
-            className="waveform-resize-handle"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              dragRef.current = {
-                mode: 'resize',
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: pos.x,
-                origY: pos.y,
-                origW: size.w,
-                origH: size.h,
-              };
-            }}
-            title="拖曳調整波形視窗大小"
-            aria-label="調整波形視窗大小"
-          />
-        </>
-      )}
+      {/* Oscilloscope Canvas */}
+      <div className="waveform-canvas-wrap" ref={canvasWrapRef}>
+        <canvas
+          ref={canvasRef}
+          className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
+          onMouseDown={handleCanvasMouseDown}
+          onMouseMove={handleCanvasMouseMove}
+          onMouseLeave={() => setHoverIdx(null)}
+          onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
+        />
+        {hoveredSample && (
+          <div className="waveform-tooltip">
+            <div className="waveform-tooltip-head">
+              第 {hoveredSample.step} 步 · {hoveredSample.millis} ms
+            </div>
+            {activeChannels.map((ch) => {
+              const v = hoveredSample.values[ch.id];
+              const txt =
+                v === undefined
+                  ? '--'
+                  : ch.kind === 'digital'
+                    ? v > 0
+                      ? 'HIGH (1)'
+                      : 'LOW (0)'
+                    : String(v);
+              return (
+                <div key={ch.id} className="waveform-tooltip-row">
+                  <span
+                    className="waveform-tooltip-dot"
+                    style={{ background: getChannelColor(ch) }}
+                  />
+                  <span>{ch.label}:</span>
+                  <strong>{txt}</strong>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

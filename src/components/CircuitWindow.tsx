@@ -1,15 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   CircuitBoard,
-  Maximize2,
-  Minimize2,
+  ExternalLink,
   Minus,
   Plus,
   RotateCcw,
-  X,
 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import type { CircuitSolveResult } from '../circuit/circuitSolver';
@@ -31,23 +27,30 @@ import {
   type WireEndpoint,
   type WirePoint,
 } from '../circuit/circuitTypes';
-import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
+import type { SimSnapshot } from '../simulator/simTypes';
 import { CircuitComponentSvg, type HoveredPinInfo } from './circuit/CircuitComponentSvg';
 import { CircuitToolbar } from './circuit/CircuitToolbar';
 
-type SimulatorState = ReturnType<typeof useArduinoSimulator>;
+export interface CircuitSimControls {
+  snapshot: SimSnapshot;
+  run: () => void;
+  pause: () => void;
+  step: () => void;
+  stop: () => void;
+}
 
 interface CircuitWindowProps {
-  open: boolean;
-  onClose: () => void;
+  active: boolean;
+  mode?: 'tab' | 'standalone';
+  onPopOut?: () => void;
+  syncConnected?: boolean;
+  projectName?: string;
   circuit: CircuitState;
   onChangeCircuit: React.Dispatch<React.SetStateAction<CircuitState>>;
-  simulator: SimulatorState;
+  simulator: CircuitSimControls;
   solved: CircuitSolveResult;
 }
 
-const MIN_WIDTH = 640;
-const MIN_HEIGHT = 420;
 const CANVAS_W = 860;
 const CANVAS_H = 500;
 
@@ -78,23 +81,16 @@ type Selection =
   | null;
 
 export const CircuitWindow: React.FC<CircuitWindowProps> = ({
-  open,
-  onClose,
+  active,
+  mode = 'tab',
+  onPopOut,
+  syncConnected = false,
+  projectName,
   circuit,
   onChangeCircuit,
   simulator,
   solved,
 }) => {
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
-    x: Math.max(24, Math.round((window.innerWidth - 960) / 2)),
-    y: 66,
-  }));
-  const [size, setSize] = useState<{ w: number; h: number }>({
-    w: Math.min(1040, Math.max(760, window.innerWidth - 100)),
-    h: Math.min(640, Math.max(480, window.innerHeight - 110)),
-  });
-  const [maximized, setMaximized] = useState(false);
-  const [minimized, setMinimized] = useState(false);
   const [view, setView] = useState<CircuitViewport>(DEFAULT_CIRCUIT_VIEWPORT);
   const [isPanning, setIsPanning] = useState(false);
 
@@ -111,15 +107,6 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   viewRef.current = view;
   const suppressNextBgClickRef = useRef(false);
   const idCounterRef = useRef(1);
-  const windowDragRef = useRef<{
-    mode: 'move' | 'resize';
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-    origH: number;
-  } | null>(null);
   const compDragRef = useRef<{
     compId: string;
     startClientX: number;
@@ -160,7 +147,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
   // Mouse wheel focal zoom around cursor
   useEffect(() => {
-    if (!open || minimized) return;
+    if (!active) return;
     const wrap = canvasWrapRef.current;
     if (!wrap) return;
     const handleWheel = (e: WheelEvent) => {
@@ -175,28 +162,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     };
     wrap.addEventListener('wheel', handleWheel, { passive: false });
     return () => wrap.removeEventListener('wheel', handleWheel);
-  }, [open, minimized]);
+  }, [active]);
 
   useEffect(() => {
+    if (!active) return;
     const onMove = (e: MouseEvent) => {
-      const wd = windowDragRef.current;
-      if (wd) {
-        if (wd.mode === 'move') {
-          setPos({
-            x: Math.max(8, Math.min(window.innerWidth - 180, wd.origX + (e.clientX - wd.startX))),
-            y: Math.max(8, Math.min(window.innerHeight - 48, wd.origY + (e.clientY - wd.startY))),
-          });
-        } else {
-          const maxW = Math.max(MIN_WIDTH, window.innerWidth - wd.origX - 10);
-          const maxH = Math.max(MIN_HEIGHT, window.innerHeight - wd.origY - 10);
-          setSize({
-            w: Math.max(MIN_WIDTH, Math.min(maxW, wd.origW + (e.clientX - wd.startX))),
-            h: Math.max(MIN_HEIGHT, Math.min(maxH, wd.origH + (e.clientY - wd.startY))),
-          });
-        }
-        return;
-      }
-
       const pd = panDragRef.current;
       if (pd) {
         const dx = e.clientX - pd.startClientX;
@@ -266,7 +236,6 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         panDragRef.current = null;
         setIsPanning(false);
       }
-      windowDragRef.current = null;
       compDragRef.current = null;
       waypointDragRef.current = null;
     };
@@ -277,10 +246,10 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [onChangeCircuit]);
+  }, [active, onChangeCircuit]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
@@ -317,9 +286,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, selection, pendingWireFrom, onChangeCircuit]);
-
-  if (!open) return null;
+  }, [active, selection, pendingWireFrom, onChangeCircuit]);
 
   const selectedComp =
     selection?.kind === 'component'
@@ -488,42 +455,20 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     ? solved.netVoltages[`${hoveredPin.componentId}:${hoveredPin.pinId}`]
     : undefined;
 
-  const windowStyle: React.CSSProperties = maximized
-    ? { left: 10, top: 64, width: window.innerWidth - 20, height: window.innerHeight - 74 }
-    : {
-        left: `${pos.x}px`,
-        top: `${pos.y}px`,
-        width: `${size.w}px`,
-        height: minimized ? 'auto' : `${size.h}px`,
-      };
-
   return (
     <div
-      className={`circuit-window ${minimized ? 'minimized' : ''}`}
-      style={windowStyle}
-      role="dialog"
+      className="circuit-page"
+      style={active ? undefined : { display: 'none' }}
+      role="region"
       aria-label="Tinkercad 電路模擬器視窗"
     >
-      <div
-        className="circuit-titlebar"
-        onMouseDown={(e) => {
-          if (maximized) return;
-          if ((e.target as HTMLElement).closest('button, select, input')) return;
-          e.preventDefault();
-          windowDragRef.current = {
-            mode: 'move',
-            startX: e.clientX,
-            startY: e.clientY,
-            origX: pos.x,
-            origY: pos.y,
-            origW: size.w,
-            origH: size.h,
-          };
-        }}
-      >
+      <div className="circuit-titlebar page-titlebar">
         <div className="circuit-title">
           <CircuitBoard size={16} color="#34d399" />
           <span>電路模擬器（Tinkercad 風格）</span>
+          {mode === 'standalone' && projectName && (
+            <span className="waveform-sample-badge">{projectName}</span>
+          )}
           <span className="waveform-sample-badge">
             元件 {circuit.components.length} · 接線 {circuit.wires.length}
           </span>
@@ -536,42 +481,28 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         </div>
 
         <div className="waveform-title-actions">
-          <button
-            type="button"
-            className="dock-icon-btn"
-            onClick={() => setMinimized((m) => !m)}
-            title={minimized ? '展開視窗' : '縮小視窗'}
-            aria-label={minimized ? '展開電路視窗' : '縮小電路視窗'}
-          >
-            {minimized ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-          </button>
-          <button
-            type="button"
-            className="dock-icon-btn"
-            onClick={() => {
-              setMinimized(false);
-              setMaximized((m) => !m);
-            }}
-            title={maximized ? '還原視窗大小' : '最大化'}
-            aria-label={maximized ? '還原電路視窗' : '最大化電路視窗'}
-          >
-            {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          </button>
-          <button
-            type="button"
-            className="dock-icon-btn"
-            onClick={onClose}
-            title="關閉電路模擬視窗"
-            aria-label="關閉電路模擬視窗"
-          >
-            <X size={15} />
-          </button>
+          {mode === 'standalone' && (
+            <span
+              className={`sync-status-pill ${syncConnected ? 'connected' : 'disconnected'}`}
+            >
+              {syncConnected ? '已與主視窗同步' : '等待主視窗連線…'}
+            </span>
+          )}
+          {mode === 'tab' && onPopOut && (
+            <button
+              type="button"
+              className="circuit-tool-btn popout-btn"
+              onClick={onPopOut}
+              title="在獨立瀏覽器分頁中開啟電路模擬器（與主視窗即時同步）"
+            >
+              <ExternalLink size={13} />
+              <span>新分頁開啟</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {!minimized && (
-        <>
-          <CircuitToolbar
+      <CircuitToolbar
             activeWireColor={activeWireColor}
             selectedComp={selectedComp}
             selectedWire={selectedWire}
@@ -1017,41 +948,29 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                   : selectedWire
                     ? `已選取接線（顏色 ${selectedWire.color}）— 拖曳藍點新增折點、雙擊白點刪除折點、按 Delete 刪線`
                     : selectedComp
-                      ? `已選取元件：${COMPONENT_SPECS[selectedComp.type]?.name ?? selectedComp.type}${
-                          selectedComp.type === 'led' && solved.leds[selectedComp.id]?.overcurrent
-                            ? ' ⚠️ 警告：LED 未串聯限流電阻！'
-                            : selectedComp.type === 'led' && solved.leds[selectedComp.id]?.lit
-                              ? `（亮起 · 約 ${solved.leds[selectedComp.id].currentMa} mA）`
-                              : ''
-                        }`
+                      ? (() => {
+                          const base = `已選取元件：${COMPONENT_SPECS[selectedComp.type]?.name ?? selectedComp.type}`;
+                          if (selectedComp.type === 'led') {
+                            if (solved.leds[selectedComp.id]?.overcurrent) {
+                              return `${base} ⚠️ 警告：LED 未串聯限流電阻！`;
+                            }
+                            if (solved.leds[selectedComp.id]?.lit) {
+                              return `${base}（亮起 · 約 ${solved.leds[selectedComp.id].currentMa} mA）`;
+                            }
+                            return base;
+                          }
+                          const mod = solved.modules[selectedComp.id];
+                          if (mod) {
+                            return mod.issue ? `${base} ⚠️ ${mod.issue}` : `${base} ✓ 已供電且接線正常`;
+                          }
+                          return base;
+                        })()
                       : `模擬狀態：${simulator.snapshot.statusMessage}`}
             </span>
             <span className="circuit-status-meta">
               步驟 {simulator.snapshot.stepCount} · {simulator.snapshot.virtualMillis} ms
             </span>
           </div>
-
-          {!maximized && (
-            <div
-              className="waveform-resize-handle"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                windowDragRef.current = {
-                  mode: 'resize',
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origX: pos.x,
-                  origY: pos.y,
-                  origW: size.w,
-                  origH: size.h,
-                };
-              }}
-              title="拖曳調整電路視窗大小"
-              aria-label="調整電路視窗大小"
-            />
-          )}
-        </>
-      )}
     </div>
   );
 };

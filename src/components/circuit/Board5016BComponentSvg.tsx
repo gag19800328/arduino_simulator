@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SolvedModuleState } from '../../circuit/circuitSolver';
 import type { CircuitComponent } from '../../circuit/circuitTypes';
 import type { SimBoard5016BState } from '../../simulator/simTypes';
 
@@ -6,6 +7,7 @@ interface Board5016BComponentSvgProps {
   comp: CircuitComponent;
   isSelected: boolean;
   board5016B: SimBoard5016BState;
+  solvedModule?: SolvedModuleState;
   simActive: boolean;
   onToggleButton: (e: React.MouseEvent, compId: string) => void;
 }
@@ -18,15 +20,20 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
   comp,
   isSelected,
   board5016B,
+  solvedModule,
   simActive,
   onToggleButton,
 }) => {
   const selStroke = isSelected ? '#38bdf8' : undefined;
   const selW = isSelected ? 2.8 : 1.5;
+  const powered = solvedModule?.powered ?? false;
+  const signalConnected = solvedModule?.signalConnected ?? false;
+  const isModuleActive = solvedModule?.active ?? false;
+  const pwrLedFill = powered ? '#22c55e' : '#334155';
 
   switch (comp.type) {
     case 'dc_motor': {
-      const speed = simActive ? board5016B.motorSpeed : 0;
+      const speed = solvedModule?.motorSpeed ?? 0;
       const spinning = Math.abs(speed) > 0;
       const dir = speed < 0 ? 'reverse' : 'normal';
       const durSec = spinning ? Math.max(0.28, 1.8 - (Math.abs(speed) / 255) * 1.45) : 0;
@@ -72,16 +79,16 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             <circle cx={0} cy={0} r={3} fill="#e2e8f0" />
           </g>
           <text x={55} y={10} fill="#e2e8f0" fontSize={8} fontWeight={700} textAnchor="middle">
-            減速馬達 {spinning ? (speed > 0 ? `正轉 ${speed}` : `反轉 ${-speed}`) : '停止'}
+            減速馬達 {spinning ? (speed > 0 ? `正轉 ${speed}` : `反轉 ${-speed}`) : signalConnected ? '停止' : '未接線'}
           </text>
         </g>
       );
     }
 
     case 'servo_sg90': {
-      const angle = simActive ? board5016B.servoAngle : 90;
+      const angle = solvedModule?.servoAngle ?? 90;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={14}
             y={12}
@@ -94,14 +101,15 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
           />
           <rect x={28} y={20} width={60} height={36} rx={4} fill="#2563eb" stroke="#1d4ed8" strokeWidth={1.5} />
           <rect x={44} y={24} width={28} height={28} rx={3} fill="#3b82f6" opacity={0.85} />
+          <circle cx={93} cy={20} r={3} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.6} />
           <g transform={`translate(58, 38) rotate(${angle - 90})`}>
             <circle cx={0} cy={0} r={10} fill="#e2e8f0" stroke="#64748b" strokeWidth={1} />
             <rect x={-4} y={-24} width={8} height={26} rx={4} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1} />
             <circle cx={0} cy={-18} r={1.8} fill="#475569" />
             <circle cx={0} cy={0} r={3} fill="#94a3b8" />
           </g>
-          <text x={58} y={8} fill="#e2e8f0" fontSize={8} fontWeight={700} textAnchor="middle">
-            伺服 D6 · {angle}°
+          <text x={58} y={8} fill={powered ? '#e2e8f0' : '#fca5a5'} fontSize={8} fontWeight={700} textAnchor="middle">
+            伺服 D6 · {powered ? `${angle}°` : '未供電'}
           </text>
         </g>
       );
@@ -110,7 +118,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     case 'ultrasonic_hcsr04': {
       const dist = comp.distanceCm ?? 25;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={4}
             y={6}
@@ -125,9 +133,10 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
           <circle cx={34} cy={34} r={13} fill="#334155" stroke="#94a3b8" strokeWidth={1} />
           <circle cx={82} cy={34} r={20} fill="#cbd5e1" stroke="#475569" strokeWidth={2} />
           <circle cx={82} cy={34} r={13} fill="#334155" stroke="#94a3b8" strokeWidth={1} />
+          <circle cx={58} cy={14} r={3} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.6} />
           <rect x={30} y={62} width={56} height={12} rx={2} fill="#0f172a" />
-          <text x={58} y={37} fill="#38bdf8" fontSize={9} fontWeight={800} textAnchor="middle" fontFamily="monospace">
-            {Math.round(dist)}cm
+          <text x={58} y={37} fill={powered ? '#38bdf8' : '#94a3b8'} fontSize={9} fontWeight={800} textAnchor="middle" fontFamily="monospace">
+            {powered ? `${Math.round(dist)}cm` : 'OFF'}
           </text>
           <text x={58} y={3} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">
             超音波 A2,A3
@@ -137,9 +146,9 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     }
 
     case 'buzzer_low': {
-      const on = simActive && board5016B.buzzerOn;
+      const on = Boolean(solvedModule?.buzzerOn);
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={6}
@@ -153,6 +162,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
           <rect x={4} y={10} width={10} height={34} rx={2} fill="#0f172a" />
           <circle cx={60} cy={27} r={16} fill="#0f172a" stroke="#334155" strokeWidth={1.5} />
           <circle cx={60} cy={27} r={5} fill="#1e293b" stroke="#64748b" strokeWidth={1} />
+          <circle cx={22} cy={13} r={2.8} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.6} />
           {on && (
             <g stroke="#fde047" strokeWidth={2} fill="none">
               <circle cx={60} cy={27} r={20} opacity={0.85} />
@@ -162,8 +172,8 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
           <text x={32} y={24} fill="#e0f2fe" fontSize={6.5} fontWeight={700} textAnchor="middle">
             低電位
           </text>
-          <text x={32} y={34} fill="#fde047" fontSize={7} fontWeight={800} textAnchor="middle">
-            {on ? 'ON' : 'OFF'}
+          <text x={32} y={34} fill={powered ? '#fde047' : '#fca5a5'} fontSize={6.5} fontWeight={800} textAnchor="middle">
+            {powered ? (on ? 'ON' : 'OFF') : '無電'}
           </text>
           <text x={52} y={3} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">
             蜂鳴器 D8
@@ -173,8 +183,9 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     }
 
     case 'led_strip8': {
+      const canLight = simActive && isModuleActive;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={4}
@@ -186,9 +197,10 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={selW}
           />
           <rect x={4} y={6} width={10} height={24} rx={2} fill="#0f172a" />
+          <circle cx={16} cy={9} r={2.3} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           {Array.from({ length: 8 }).map((_, idx) => {
-            const hex = simActive ? board5016B.stripPixels[idx] ?? '#1e293b' : '#334155';
-            const isLit = simActive && hex !== '#1e293b' && hex !== '#000000';
+            const hex = canLight ? board5016B.stripPixels[idx] ?? '#1e293b' : '#334155';
+            const isLit = canLight && hex !== '#1e293b' && hex !== '#000000';
             const lx = 26 + idx * 18.5;
             return (
               <g key={idx}>
@@ -215,8 +227,9 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     }
 
     case 'led_matrix_8x8': {
+      const canLight = simActive && isModuleActive;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={4}
@@ -229,12 +242,13 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
           />
           <rect x={4} y={14} width={10} height={74} rx={2} fill="#0f172a" />
           <rect x={16} y={12} width={18} height={78} rx={2} fill="#1e293b" stroke="#0f172a" strokeWidth={1} />
-          <text x={25} y={54} fill="#94a3b8" fontSize={6} transform="rotate(-90 25 54)" textAnchor="middle" fontFamily="monospace">
+          <circle cx={25} cy={19} r={2.5} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
+          <text x={25} y={58} fill="#94a3b8" fontSize={6} transform="rotate(-90 25 58)" textAnchor="middle" fontFamily="monospace">
             MAX7219
           </text>
           <rect x={39} y={10} width={82} height={82} rx={3} fill="#0f172a" stroke="#334155" strokeWidth={1} />
           {Array.from({ length: 8 }).map((_, r) => {
-            const rowMask = simActive ? board5016B.matrixRows[r] ?? 0 : 0;
+            const rowMask = canLight ? board5016B.matrixRows[r] ?? 0 : 0;
             return Array.from({ length: 8 }).map((__, c) => {
               const on = (rowMask & (0x80 >> c)) !== 0;
               return (
@@ -258,8 +272,14 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     }
 
     case 'oled_ssd1306': {
+      const canShow = simActive && isModuleActive;
+      const idleBanner = !powered
+        ? '未供電'
+        : !signalConnected
+          ? '未接 A4/A5'
+          : 'OLED I2C 0x3C';
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={4}
             y={8}
@@ -271,18 +291,19 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={selW}
           />
           <rect x={26} y={4} width={66} height={10} rx={2} fill="#0f172a" />
+          <circle cx={14} cy={14} r={2.5} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <rect x={10} y={20} width={98} height={52} rx={3} fill="#020617" stroke="#334155" strokeWidth={1.2} />
           {board5016B.oledLines.map((line, idx) => (
             <text
               key={idx}
               x={14}
               y={31 + idx * 12}
-              fill={idx === 0 ? '#fde047' : '#38bdf8'}
+              fill={!powered && idx === 0 ? '#fca5a5' : idx === 0 ? '#fde047' : '#38bdf8'}
               fontSize={7.6}
               fontFamily="monospace"
               fontWeight={600}
             >
-              {(simActive ? line : idx === 0 ? 'OLED I2C 0x3C' : '').slice(0, 17)}
+              {(canShow ? line : idx === 0 ? idleBanner : '').slice(0, 17)}
             </text>
           ))}
           <text x={59} y={81} fill="#e2e8f0" fontSize={7} fontWeight={700} textAnchor="middle">
@@ -296,7 +317,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
       const hv = Math.round(comp.hallValue ?? 512);
       const magnetNear = Math.abs(hv - 512) > 120;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={6}
@@ -308,11 +329,12 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={selW}
           />
           <rect x={4} y={8} width={10} height={38} rx={2} fill="#0f172a" />
+          <circle cx={21} cy={13} r={2.6} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <rect x={36} y={12} width={22} height={18} rx={2} fill="#2563eb" stroke="#1e3a8a" strokeWidth={1} />
           <circle cx={47} cy={21} r={3.5} fill="#eab308" />
-          <circle cx={96} cy={27} r={5} fill={magnetNear ? '#22c55e' : '#334155'} stroke="#cbd5e1" strokeWidth={0.8} />
-          <text x={66} y={40} fill="#fef2f2" fontSize={8.5} fontWeight={800} fontFamily="monospace" textAnchor="middle">
-            {hv}
+          <circle cx={96} cy={27} r={5} fill={powered && magnetNear ? '#22c55e' : '#334155'} stroke="#cbd5e1" strokeWidth={0.8} />
+          <text x={66} y={40} fill={powered ? '#fef2f2' : '#fca5a5'} fontSize={8.5} fontWeight={800} fontFamily="monospace" textAnchor="middle">
+            {powered ? hv : 'OFF'}
           </text>
           <text x={62} y={3} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">
             霍爾感測器 A6
@@ -323,9 +345,9 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
 
     case 'light_bh1750': {
       const lux = Math.round(comp.lux ?? 350);
-      const sunGlow = Math.min(1, lux / 1200);
+      const sunGlow = powered ? Math.min(1, lux / 1200) : 0;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={6}
@@ -337,10 +359,11 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={selW}
           />
           <rect x={4} y={8} width={10} height={40} rx={2} fill="#0f172a" />
+          <circle cx={21} cy={13} r={2.6} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <rect x={28} y={16} width={18} height={24} rx={2} fill="#1e293b" stroke="#64748b" strokeWidth={1} />
-          <circle cx={82} cy={24} r={10} fill={`rgba(250, 204, 21, ${0.2 + sunGlow * 0.75})`} stroke="#fde047" strokeWidth={1.2} />
-          <text x={72} y={44} fill="#f0f9ff" fontSize={8.5} fontWeight={800} fontFamily="monospace" textAnchor="middle">
-            {lux} lx
+          <circle cx={82} cy={24} r={10} fill={`rgba(250, 204, 21, ${powered ? 0.2 + sunGlow * 0.75 : 0.08})`} stroke="#fde047" strokeWidth={1.2} />
+          <text x={72} y={44} fill={powered ? '#f0f9ff' : '#fca5a5'} fontSize={8.5} fontWeight={800} fontFamily="monospace" textAnchor="middle">
+            {powered ? `${lux} lx` : 'OFF'}
           </text>
           <text x={62} y={3} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">
             光照度 I2C (A4,A5)
@@ -353,7 +376,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
       const temp = comp.temperature ?? 25;
       const humi = comp.humidity ?? 60;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={6}
@@ -379,9 +402,9 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
               />
             )),
           )}
-          <circle cx={26} cy={20} r={3.5} fill="#ef4444" />
-          <text x={30} y={38} fill="#e0f2fe" fontSize={7} fontWeight={800} fontFamily="monospace" textAnchor="middle">
-            {Math.round(temp)}°/{Math.round(humi)}%
+          <circle cx={26} cy={20} r={3.5} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.6} />
+          <text x={30} y={38} fill={powered ? '#e0f2fe' : '#fca5a5'} fontSize={7} fontWeight={800} fontFamily="monospace" textAnchor="middle">
+            {powered ? `${Math.round(temp)}°/${Math.round(humi)}%` : 'OFF'}
           </text>
           <text x={58} y={3} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">
             溫濕度 D5~
@@ -397,7 +420,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
       const offX = ((jx - 512) / 512) * 14;
       const offY = ((jy - 512) / 512) * 14;
       return (
-        <g>
+        <g opacity={powered ? 1 : 0.72}>
           <rect
             x={10}
             y={8}
@@ -409,6 +432,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={selW}
           />
           <rect x={4} y={10} width={10} height={64} rx={2} fill="#0f172a" />
+          <circle cx={21} cy={16} r={2.6} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <circle cx={60} cy={42} r={24} fill="#0f172a" stroke="#475569" strokeWidth={1.5} />
           <line x1={38} y1={42} x2={82} y2={42} stroke="#334155" strokeDasharray="2 2" />
           <line x1={60} y1={20} x2={60} y2={64} stroke="#334155" strokeDasharray="2 2" />

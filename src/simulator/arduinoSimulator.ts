@@ -91,6 +91,7 @@ export class ArduinoSimulator {
   private pins: Record<string, SimPinState> = {};
   private servos: Record<string, number> = {};
   private buzzer: { pin: string; freq: number; active: boolean } | null = null;
+  private buzzerOffAtMillis: number | null = null;
   private board5016B: SimBoard5016BState = createDefaultBoard5016BState();
   private serialLines: SimSerialEntry[] = [];
   private nextSerialId = 1;
@@ -111,6 +112,13 @@ export class ArduinoSimulator {
       digital: { ...(initialSensors?.digital ?? {}) },
       analog: { ...(initialSensors?.analog ?? {}) },
       ultrasonicCm: initialSensors?.ultrasonicCm ?? 25,
+      ...(initialSensors?.temperature !== undefined ? { temperature: initialSensors.temperature } : {}),
+      ...(initialSensors?.humidity !== undefined ? { humidity: initialSensors.humidity } : {}),
+      ...(initialSensors?.lux !== undefined ? { lux: initialSensors.lux } : {}),
+      ...(initialSensors?.hall !== undefined ? { hall: initialSensors.hall } : {}),
+      ...(initialSensors?.joyX !== undefined ? { joyX: initialSensors.joyX } : {}),
+      ...(initialSensors?.joyY !== undefined ? { joyY: initialSensors.joyY } : {}),
+      ...(initialSensors?.joyPressed !== undefined ? { joyPressed: initialSensors.joyPressed } : {}),
     };
     this.pinReadProvider = pinReadProvider;
     this.initVariables();
@@ -149,6 +157,7 @@ export class ArduinoSimulator {
 
   public getSensors(): SimSensorInputs {
     return {
+      ...this.sensors,
       digital: { ...this.sensors.digital },
       analog: { ...this.sensors.analog },
       ultrasonicCm: this.sensors.ultrasonicCm,
@@ -166,6 +175,7 @@ export class ArduinoSimulator {
     this.pins = {};
     this.servos = {};
     this.buzzer = null;
+    this.buzzerOffAtMillis = null;
     this.board5016B = createDefaultBoard5016BState();
     this.serialLines = [];
     this.nextSerialId = 1;
@@ -448,46 +458,65 @@ export class ArduinoSimulator {
       case 'arduino_millis':
         return this.virtualMillis;
 
-      case 'arduino_ultrasonic_read':
-        return this.sensors.ultrasonicCm;
+      case 'arduino_ultrasonic_read': {
+        const trig = String(node.fields.TRIG ?? '9');
+        const echo = String(node.fields.ECHO ?? '10');
+        const v = this.pinReadProvider?.readUltrasonicCm?.(trig, echo, this.pins);
+        return typeof v === 'number' && Number.isFinite(v) ? v : this.sensors.ultrasonicCm;
+      }
 
       case 'b5016_ultrasonic': {
-        const v = this.pinReadProvider?.readUltrasonicCm?.();
+        const v = this.pinReadProvider?.readUltrasonicCm?.('A2', 'A3', this.pins);
         return typeof v === 'number' && Number.isFinite(v) ? v : this.sensors.ultrasonicCm;
       }
 
       case 'b5016_dht_read': {
         const metric = String(node.fields.METRIC ?? 'TEMP');
         if (metric === 'HUMI') {
-          const v = this.pinReadProvider?.readHumidity?.();
-          return typeof v === 'number' && Number.isFinite(v) ? v : 60;
+          const v = this.pinReadProvider?.readHumidity?.(this.pins);
+          return typeof v === 'number' && Number.isFinite(v) ? v : (this.sensors.humidity ?? 60);
         }
-        const v = this.pinReadProvider?.readTemperatureC?.();
-        return typeof v === 'number' && Number.isFinite(v) ? v : 25;
+        const v = this.pinReadProvider?.readTemperatureC?.(this.pins);
+        return typeof v === 'number' && Number.isFinite(v) ? v : (this.sensors.temperature ?? 25);
       }
 
       case 'b5016_light_lux': {
-        const v = this.pinReadProvider?.readLightLux?.();
-        return typeof v === 'number' && Number.isFinite(v) ? v : 350;
+        const v = this.pinReadProvider?.readLightLux?.(this.pins);
+        return typeof v === 'number' && Number.isFinite(v) ? v : (this.sensors.lux ?? 350);
       }
 
       case 'b5016_hall_read': {
-        const v = this.pinReadProvider?.readHall?.();
-        return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 512;
+        const v = this.pinReadProvider?.readHall?.(this.pins);
+        const rounded =
+          typeof v === 'number' && Number.isFinite(v)
+            ? Math.round(v)
+            : Math.round(this.sensors.hall ?? this.sensors.analog.A6 ?? 512);
+        this.pins.A6 = { pin: 'A6', mode: 'ANALOG_IN', value: rounded };
+        return rounded;
       }
 
       case 'b5016_joystick_axis': {
         const axis = String(node.fields.AXIS ?? 'X');
+        const pin = axis === 'Y' ? 'A1' : 'A0';
         const v =
           axis === 'Y'
-            ? this.pinReadProvider?.readJoystickY?.()
-            : this.pinReadProvider?.readJoystickX?.();
-        return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 512;
+            ? this.pinReadProvider?.readJoystickY?.(this.pins)
+            : this.pinReadProvider?.readJoystickX?.(this.pins);
+        const fallback = axis === 'Y' ? (this.sensors.joyY ?? 512) : (this.sensors.joyX ?? 512);
+        const rounded =
+          typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : Math.round(fallback);
+        this.pins[pin] = { pin, mode: 'ANALOG_IN', value: rounded };
+        return rounded;
       }
 
       case 'b5016_joystick_pressed': {
-        const pressed = this.pinReadProvider?.readJoystickPressed?.();
-        return Boolean(pressed);
+        if (!this.pins['7']) {
+          this.pins['7'] = { pin: '7', mode: 'INPUT_PULLUP', value: 1 };
+        }
+        const provided = this.pinReadProvider?.readJoystickPressed?.(this.pins);
+        const pressed = provided !== undefined ? Boolean(provided) : Boolean(this.sensors.joyPressed);
+        this.pins['7'] = { pin: '7', mode: 'INPUT_PULLUP', value: pressed ? 0 : 1 };
+        return pressed;
       }
 
       case 'arduino_map': {
@@ -612,6 +641,13 @@ export class ArduinoSimulator {
     this.statusMessage = message;
     this.suggestedDelayMs = delayMs;
     this.virtualMillis += Math.max(1, delayMs);
+    if (this.buzzerOffAtMillis !== null && this.virtualMillis >= this.buzzerOffAtMillis) {
+      this.board5016B.buzzerOn = false;
+      this.board5016B.buzzerFreq = 0;
+      this.buzzer = { pin: '8', freq: 0, active: false };
+      this.pins['8'] = { pin: '8', mode: 'OUTPUT', value: 1 };
+      this.buzzerOffAtMillis = null;
+    }
   }
 
   private *execChain(
@@ -852,9 +888,17 @@ export class ArduinoSimulator {
         const rawSpeed = Math.max(0, Math.min(255, Math.round(toNumber(this.evalExpr(node.inputs.SPEED ?? null)))));
         const signed = dir === 'REV' ? -rawSpeed : rawSpeed;
         this.board5016B.motorSpeed = signed;
-        this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: signed < 0 ? 1 : 0 };
-        this.pins['3'] = { pin: '3', mode: 'PWM', value: Math.abs(signed) };
-        this.markStep(node.id, `5016B 減速馬達${dir === 'REV' ? '反轉' : '正轉'} 速度 ${rawSpeed}`);
+        if (signed > 0) {
+          this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: 0 };
+          this.pins['3'] = { pin: '3', mode: 'PWM', value: signed };
+        } else if (signed < 0) {
+          this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: 1 };
+          this.pins['3'] = { pin: '3', mode: 'PWM', value: 255 - Math.abs(signed) };
+        } else {
+          this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: 0 };
+          this.pins['3'] = { pin: '3', mode: 'OUTPUT', value: 0 };
+        }
+        this.markStep(node.id, `5016B 減速馬達${signed === 0 ? '停止' : dir === 'REV' ? '反轉' : '正轉'} 速度 ${rawSpeed}`);
         yield;
         return;
       }
@@ -880,6 +924,7 @@ export class ArduinoSimulator {
 
       case 'b5016_buzzer_state': {
         const on = String(node.fields.STATE ?? 'OFF') === 'ON';
+        this.buzzerOffAtMillis = null;
         this.board5016B.buzzerOn = on;
         this.board5016B.buzzerFreq = on ? 2000 : 0;
         this.buzzer = { pin: '8', freq: on ? 2000 : 0, active: on };
@@ -893,12 +938,16 @@ export class ArduinoSimulator {
       case 'b5016_buzzer_tone': {
         const freq = Math.max(0, Math.round(toNumber(this.evalExpr(node.inputs.FREQ ?? null))));
         const dur = Math.max(0, Math.round(toNumber(this.evalExpr(node.inputs.DURATION ?? null))));
-        const active = freq > 0;
+        const active = freq > 0 && dur > 0;
+        this.buzzerOffAtMillis = null;
         this.board5016B.buzzerOn = active;
-        this.board5016B.buzzerFreq = freq;
-        this.buzzer = { pin: '8', freq, active };
+        this.board5016B.buzzerFreq = active ? freq : 0;
+        this.buzzer = { pin: '8', freq: active ? freq : 0, active };
         this.pins['8'] = { pin: '8', mode: 'OUTPUT', value: active ? 0 : 1 };
         this.markStep(node.id, `5016B 蜂鳴器 (D8)：${freq} Hz（${dur} ms）`);
+        if (active) {
+          this.buzzerOffAtMillis = this.virtualMillis + dur;
+        }
         yield;
         return;
       }
@@ -912,7 +961,8 @@ export class ArduinoSimulator {
         if (idx >= 1 && idx <= 8) {
           this.board5016B.stripPixels[idx - 1] = hex;
         }
-        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 1 };
+        const anyLit = this.board5016B.stripPixels.some((p) => p !== '#1e293b' && p !== '#000000');
+        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: anyLit ? 1 : 0 };
         this.markStep(node.id, `5016B 燈條第 ${idx} 顆 → ${hex}`);
         yield;
         return;
@@ -924,7 +974,8 @@ export class ArduinoSimulator {
         const b = toNumber(this.evalExpr(node.inputs.B ?? null));
         const hex = rgbToHex(r, g, b);
         this.board5016B.stripPixels = Array.from({ length: 8 }, () => hex);
-        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 1 };
+        const anyLit = hex !== '#1e293b' && hex !== '#000000';
+        this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: anyLit ? 1 : 0 };
         this.markStep(node.id, `5016B 燈條全部 → ${hex}`);
         yield;
         return;
@@ -942,6 +993,9 @@ export class ArduinoSimulator {
         const iconKey = String(node.fields.ICON ?? 'SMILE') as B5016IconKey;
         const bitmap = B5016_ICON_BITMAPS[iconKey] ?? B5016_ICON_BITMAPS.SMILE;
         this.board5016B.matrixRows = [...bitmap];
+        this.pins['10'] = { pin: '10', mode: 'OUTPUT', value: 1 };
+        this.pins['11'] = { pin: '11', mode: 'OUTPUT', value: 0 };
+        this.pins['12'] = { pin: '12', mode: 'OUTPUT', value: 1 };
         this.markStep(node.id, `5016B 8×8 矩陣顯示圖示：${iconKey}`);
         yield;
         return;
@@ -957,6 +1011,9 @@ export class ArduinoSimulator {
             ? this.board5016B.matrixRows[row] | mask
             : this.board5016B.matrixRows[row] & ~mask;
         }
+        this.pins['10'] = { pin: '10', mode: 'OUTPUT', value: 1 };
+        this.pins['11'] = { pin: '11', mode: 'OUTPUT', value: 0 };
+        this.pins['12'] = { pin: '12', mode: 'OUTPUT', value: on ? 1 : 0 };
         this.markStep(node.id, `5016B 8×8 矩陣 (${row}, ${col}) → ${on ? '亮' : '滅'}`);
         yield;
         return;
@@ -964,6 +1021,9 @@ export class ArduinoSimulator {
 
       case 'b5016_matrix_clear': {
         this.board5016B.matrixRows = [0, 0, 0, 0, 0, 0, 0, 0];
+        this.pins['10'] = { pin: '10', mode: 'OUTPUT', value: 1 };
+        this.pins['11'] = { pin: '11', mode: 'OUTPUT', value: 0 };
+        this.pins['12'] = { pin: '12', mode: 'OUTPUT', value: 0 };
         this.markStep(node.id, '5016B 8×8 矩陣清除畫面');
         yield;
         return;
@@ -1120,6 +1180,20 @@ export class ArduinoSimulator {
   }
 
   private *runProgram(): Generator<void, void, void> {
+    // Match Board5016B::begin() hardware defaults before running setup()
+    if (this.program.usesBoard5016B) {
+      this.pins['2'] = { pin: '2', mode: 'OUTPUT', value: 0 };
+      this.pins['3'] = { pin: '3', mode: 'OUTPUT', value: 0 };
+      this.pins['4'] = { pin: '4', mode: 'OUTPUT', value: 0 };
+      this.pins['7'] = { pin: '7', mode: 'INPUT_PULLUP', value: 1 };
+      this.pins['8'] = { pin: '8', mode: 'OUTPUT', value: 1 }; // 低電位蜂鳴器預設靜音
+      this.pins['10'] = { pin: '10', mode: 'OUTPUT', value: 1 };
+      this.pins['11'] = { pin: '11', mode: 'OUTPUT', value: 0 };
+      this.pins['12'] = { pin: '12', mode: 'OUTPUT', value: 0 };
+      this.pins.A2 = { pin: 'A2', mode: 'OUTPUT', value: 0 };
+      this.pins.A3 = { pin: 'A3', mode: 'INPUT', value: 0 };
+    }
+
     // 1. Execute setup() inside its own local scope frame
     this.localScopes.push({});
     try {

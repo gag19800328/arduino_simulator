@@ -156,69 +156,220 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
   {
     id: 'board-5016b',
     name: '4. FabLab-NKNU 5016B 智慧數控教具平台（完整板）',
-    description: '依 5016B 實體配置擺放 Arduino Nano 與全部 11 項模組並完成對應腳位接線',
+    description: '依 5016B 實體配置擺放 Arduino Nano 與全部 11 項模組，並完整連接訊號、5V 電源與 GND 接地線',
     state: {
       components: [
-        { id: 'motor_5016', type: 'dc_motor', x: 24, y: 28 },
-        { id: 'servo_5016', type: 'servo_sg90', x: 24, y: 178 },
-        { id: 'ultra_5016', type: 'ultrasonic_hcsr04', x: 22, y: 318, distanceCm: 25 },
-        { id: 'nano_5016', type: 'arduino_nano', x: 296, y: 24 },
-        { id: 'buzzer_5016', type: 'buzzer_low', x: 300, y: 170 },
-        { id: 'strip_5016', type: 'led_strip8', x: 274, y: 254 },
-        { id: 'matrix_5016', type: 'led_matrix_8x8', x: 210, y: 326 },
-        { id: 'oled_5016', type: 'oled_ssd1306', x: 396, y: 344 },
-        { id: 'hall_5016', type: 'hall_sensor', x: 642, y: 24, hallValue: 512 },
-        { id: 'light_5016', type: 'light_bh1750', x: 642, y: 112, lux: 350 },
-        { id: 'dht_5016', type: 'dht11', x: 646, y: 204, temperature: 25, humidity: 60 },
-        { id: 'joy_5016', type: 'joystick', x: 648, y: 316, joyX: 512, joyY: 512, pressed: false },
+        { id: 'motor_5016', type: 'dc_motor', x: 34, y: 34 },
+        { id: 'servo_5016', type: 'servo_sg90', x: 34, y: 190 },
+        { id: 'ultra_5016', type: 'ultrasonic_hcsr04', x: 34, y: 330, distanceCm: 25 },
+        { id: 'nano_5016', type: 'arduino_nano', x: 296, y: 44 },
+        { id: 'buzzer_5016', type: 'buzzer_low', x: 300, y: 186 },
+        { id: 'strip_5016', type: 'led_strip8', x: 274, y: 266 },
+        { id: 'matrix_5016', type: 'led_matrix_8x8', x: 228, y: 344 },
+        { id: 'oled_5016', type: 'oled_ssd1306', x: 408, y: 360 },
+        { id: 'hall_5016', type: 'hall_sensor', x: 660, y: 34, hallValue: 512 },
+        { id: 'light_5016', type: 'light_bh1750', x: 660, y: 126, lux: 350 },
+        { id: 'dht_5016', type: 'dht11', x: 660, y: 224, temperature: 25, humidity: 60 },
+        { id: 'joy_5016', type: 'joystick', x: 660, y: 336, joyX: 512, joyY: 512, pressed: false },
       ],
       wires: [
-        // 減速馬達 (D2, D3)
+        // ==========================================
+        // 5V 電源匯流排（連接全部 10 個需供電模組）
+        // ==========================================
+        {
+          id: 'w5016_5v_right',
+          from: { componentId: 'nano_5016', pinId: '5V' },
+          to: { componentId: 'hall_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 474, y: 144 }, { x: 638, y: 144 }, { x: 638, y: 70 }],
+        },
+        {
+          id: 'w5016_5v_light',
+          from: { componentId: 'hall_5016', pinId: 'VCC' },
+          to: { componentId: 'light_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 638, y: 70 }, { x: 638, y: 138 }],
+        },
+        {
+          id: 'w5016_5v_dht',
+          from: { componentId: 'light_5016', pinId: 'VCC' },
+          to: { componentId: 'dht_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 638, y: 138 }, { x: 638, y: 252 }],
+        },
+        {
+          id: 'w5016_5v_joy',
+          from: { componentId: 'dht_5016', pinId: 'VCC' },
+          to: { componentId: 'joy_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 638, y: 252 }, { x: 638, y: 364 }],
+        },
+        {
+          id: 'w5016_5v_oled',
+          from: { componentId: 'dht_5016', pinId: 'VCC' },
+          to: { componentId: 'oled_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 638, y: 252 }, { x: 638, y: 314 }, { x: 458, y: 314 }],
+        },
+        {
+          id: 'w5016_5v_strip',
+          from: { componentId: 'oled_5016', pinId: 'VCC' },
+          to: { componentId: 'strip_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 458, y: 314 }, { x: 258, y: 314 }, { x: 258, y: 274 }],
+        },
+        {
+          id: 'w5016_5v_bz',
+          from: { componentId: 'strip_5016', pinId: 'VCC' },
+          to: { componentId: 'buzzer_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 258, y: 274 }, { x: 258, y: 200 }],
+        },
+        {
+          id: 'w5016_5v_mx',
+          from: { componentId: 'strip_5016', pinId: 'VCC' },
+          to: { componentId: 'matrix_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 216, y: 274 }, { x: 216, y: 364 }],
+        },
+        {
+          id: 'w5016_5v_ultra',
+          from: { componentId: 'matrix_5016', pinId: 'VCC' },
+          to: { componentId: 'ultra_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 216, y: 364 }, { x: 216, y: 464 }, { x: 68, y: 464 }],
+        },
+        {
+          id: 'w5016_5v_servo',
+          from: { componentId: 'ultra_5016', pinId: 'VCC' },
+          to: { componentId: 'servo_5016', pinId: 'VCC' },
+          color: '#ef4444',
+          waypoints: [{ x: 68, y: 464 }, { x: 14, y: 464 }, { x: 14, y: 228 }],
+        },
+
+        // ==========================================
+        // GND 接地匯流排（連接全部 10 個需供電模組）
+        // ==========================================
+        {
+          id: 'w5016_gnd_right',
+          from: { componentId: 'nano_5016', pinId: 'GND_BOT' },
+          to: { componentId: 'hall_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 488, y: 150 }, { x: 628, y: 150 }, { x: 628, y: 58 }],
+        },
+        {
+          id: 'w5016_gnd_light',
+          from: { componentId: 'hall_5016', pinId: 'GND' },
+          to: { componentId: 'light_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 628, y: 58 }, { x: 628, y: 149 }],
+        },
+        {
+          id: 'w5016_gnd_dht',
+          from: { componentId: 'light_5016', pinId: 'GND' },
+          to: { componentId: 'dht_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 628, y: 149 }, { x: 628, y: 266 }],
+        },
+        {
+          id: 'w5016_gnd_joy',
+          from: { componentId: 'dht_5016', pinId: 'GND' },
+          to: { componentId: 'joy_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 628, y: 266 }, { x: 628, y: 350 }],
+        },
+        {
+          id: 'w5016_gnd_oled',
+          from: { componentId: 'dht_5016', pinId: 'GND' },
+          to: { componentId: 'oled_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 628, y: 266 }, { x: 628, y: 322 }, { x: 440, y: 322 }],
+        },
+        {
+          id: 'w5016_gnd_strip',
+          from: { componentId: 'oled_5016', pinId: 'GND' },
+          to: { componentId: 'strip_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 440, y: 322 }, { x: 250, y: 322 }, { x: 250, y: 294 }],
+        },
+        {
+          id: 'w5016_gnd_bz',
+          from: { componentId: 'strip_5016', pinId: 'GND' },
+          to: { componentId: 'buzzer_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 250, y: 294 }, { x: 250, y: 226 }],
+        },
+        {
+          id: 'w5016_gnd_mx',
+          from: { componentId: 'strip_5016', pinId: 'GND' },
+          to: { componentId: 'matrix_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 206, y: 294 }, { x: 206, y: 380 }],
+        },
+        {
+          id: 'w5016_gnd_ultra',
+          from: { componentId: 'matrix_5016', pinId: 'GND' },
+          to: { componentId: 'ultra_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 206, y: 380 }, { x: 206, y: 474 }, { x: 116, y: 474 }],
+        },
+        {
+          id: 'w5016_gnd_servo',
+          from: { componentId: 'ultra_5016', pinId: 'GND' },
+          to: { componentId: 'servo_5016', pinId: 'GND' },
+          color: '#1e293b',
+          waypoints: [{ x: 116, y: 474 }, { x: 22, y: 474 }, { x: 22, y: 242 }],
+        },
+
+        // ==========================================
+        // 訊號線（全正交走線）
+        // ==========================================
+        // 減速馬達 (D2 -> INA, D3 -> INB)
         {
           id: 'w5016_m1',
           from: { componentId: 'nano_5016', pinId: 'D2' },
           to: { componentId: 'motor_5016', pinId: 'INA' },
           color: '#eab308',
-          waypoints: [{ x: 474, y: 14 }, { x: 112, y: 14 }, { x: 112, y: 134 }],
+          waypoints: [{ x: 474, y: 24 }, { x: 164, y: 24 }, { x: 164, y: 156 }, { x: 122, y: 156 }],
         },
         {
           id: 'w5016_m2',
           from: { componentId: 'nano_5016', pinId: 'D3' },
           to: { componentId: 'motor_5016', pinId: 'INB' },
           color: '#f97316',
-          waypoints: [{ x: 460, y: 6 }, { x: 126, y: 6 }, { x: 126, y: 134 }],
+          waypoints: [{ x: 460, y: 20 }, { x: 156, y: 20 }, { x: 156, y: 164 }, { x: 136, y: 164 }],
         },
-        // 伺服馬達 (D6)
+        // 伺服馬達 (D6 -> SIG)
         {
           id: 'w5016_sv',
           from: { componentId: 'nano_5016', pinId: 'D6' },
           to: { componentId: 'servo_5016', pinId: 'SIG' },
           color: '#f97316',
-          waypoints: [{ x: 418, y: 144 }, { x: 18, y: 144 }, { x: 18, y: 202 }],
+          waypoints: [{ x: 418, y: 32 }, { x: 6, y: 32 }, { x: 6, y: 214 }],
         },
-        // 燈條 (D4)
+        // 燈條 (D4 -> DIN)
         {
           id: 'w5016_st',
           from: { componentId: 'nano_5016', pinId: 'D4' },
           to: { componentId: 'strip_5016', pinId: 'DIN' },
           color: '#22c55e',
-          waypoints: [{ x: 446, y: 272 }],
+          waypoints: [{ x: 446, y: 38 }, { x: 242, y: 38 }, { x: 242, y: 284 }],
         },
-        // 溫濕度 (D5)
+        // 溫濕度 (D5 -> DATA)
         {
           id: 'w5016_dht',
           from: { componentId: 'nano_5016', pinId: 'D5' },
           to: { componentId: 'dht_5016', pinId: 'DATA' },
           color: '#38bdf8',
-          waypoints: [{ x: 586, y: 36 }, { x: 586, y: 218 }],
+          waypoints: [{ x: 432, y: 16 }, { x: 598, y: 16 }, { x: 598, y: 238 }],
         },
-        // 蜂鳴器 (D8)
+        // 蜂鳴器 (D8 -> IO)
         {
           id: 'w5016_bz',
           from: { componentId: 'nano_5016', pinId: 'D8' },
           to: { componentId: 'buzzer_5016', pinId: 'IO' },
           color: '#a855f7',
-          waypoints: [{ x: 390, y: 152 }, { x: 286, y: 152 }, { x: 286, y: 197 }],
+          waypoints: [{ x: 390, y: 28 }, { x: 266, y: 28 }, { x: 266, y: 213 }],
         },
         // 8x8 點矩陣 (CS=D10, CLK=D11, DIN=D12)
         {
@@ -226,44 +377,44 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'D10' },
           to: { componentId: 'matrix_5016', pinId: 'CS' },
           color: '#eab308',
-          waypoints: [{ x: 196, y: 18 }, { x: 196, y: 394 }],
+          waypoints: [{ x: 362, y: 16 }, { x: 196, y: 16 }, { x: 196, y: 412 }],
         },
         {
           id: 'w5016_mx_clk',
           from: { componentId: 'nano_5016', pinId: 'D11' },
           to: { componentId: 'matrix_5016', pinId: 'CLK' },
           color: '#22c55e',
-          waypoints: [{ x: 188, y: 10 }, { x: 188, y: 410 }],
+          waypoints: [{ x: 348, y: 12 }, { x: 188, y: 12 }, { x: 188, y: 428 }],
         },
         {
           id: 'w5016_mx_din',
           from: { componentId: 'nano_5016', pinId: 'D12' },
           to: { componentId: 'matrix_5016', pinId: 'DIN' },
           color: '#3b82f6',
-          waypoints: [{ x: 180, y: 2 }, { x: 180, y: 378 }],
+          waypoints: [{ x: 334, y: 8 }, { x: 180, y: 8 }, { x: 180, y: 396 }],
         },
-        // 超音波 (A2, A3)
+        // 超音波 (A2 -> TRIG, A3 -> ECHO)
         {
           id: 'w5016_us_trig',
           from: { componentId: 'nano_5016', pinId: 'A2' },
           to: { componentId: 'ultra_5016', pinId: 'TRIG' },
-          color: '#ef4444',
-          waypoints: [{ x: 390, y: 132 }, { x: 162, y: 132 }, { x: 162, y: 408 }, { x: 72, y: 408 }],
+          color: '#f97316',
+          waypoints: [{ x: 390, y: 146 }, { x: 170, y: 146 }, { x: 170, y: 422 }, { x: 84, y: 422 }],
         },
         {
           id: 'w5016_us_echo',
           from: { componentId: 'nano_5016', pinId: 'A3' },
           to: { componentId: 'ultra_5016', pinId: 'ECHO' },
           color: '#3b82f6',
-          waypoints: [{ x: 404, y: 138 }, { x: 168, y: 138 }, { x: 168, y: 414 }, { x: 88, y: 414 }],
+          waypoints: [{ x: 404, y: 152 }, { x: 176, y: 152 }, { x: 176, y: 430 }, { x: 100, y: 430 }],
         },
-        // 霍爾 (A6)
+        // 霍爾 (A6 -> AO)
         {
           id: 'w5016_hall',
           from: { componentId: 'nano_5016', pinId: 'A6' },
           to: { componentId: 'hall_5016', pinId: 'AO' },
-          color: '#ef4444',
-          waypoints: [{ x: 460, y: 128 }, { x: 618, y: 128 }, { x: 618, y: 36 }],
+          color: '#ec4899',
+          waypoints: [{ x: 446, y: 156 }, { x: 608, y: 156 }, { x: 608, y: 46 }],
         },
         // I2C: 光照度 & OLED (A4=SDA, A5=SCL)
         {
@@ -271,57 +422,50 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'A4' },
           to: { componentId: 'light_5016', pinId: 'SDA' },
           color: '#22c55e',
-          waypoints: [{ x: 418, y: 156 }, { x: 604, y: 156 }],
+          waypoints: [{ x: 418, y: 171 }],
         },
         {
           id: 'w5016_i2c_scl_l',
           from: { componentId: 'nano_5016', pinId: 'A5' },
           to: { componentId: 'light_5016', pinId: 'SCL' },
           color: '#eab308',
-          waypoints: [{ x: 432, y: 146 }, { x: 610, y: 146 }],
+          waypoints: [{ x: 432, y: 160 }],
         },
         {
           id: 'w5016_i2c_sda_o',
           from: { componentId: 'light_5016', pinId: 'SDA' },
           to: { componentId: 'oled_5016', pinId: 'SDA' },
           color: '#22c55e',
-          waypoints: [{ x: 604, y: 320 }, { x: 482, y: 320 }],
+          waypoints: [{ x: 616, y: 171 }, { x: 616, y: 336 }, { x: 494, y: 336 }],
         },
         {
           id: 'w5016_i2c_scl_o',
           from: { componentId: 'light_5016', pinId: 'SCL' },
           to: { componentId: 'oled_5016', pinId: 'SCL' },
           color: '#eab308',
-          waypoints: [{ x: 598, y: 312 }, { x: 464, y: 312 }],
+          waypoints: [{ x: 606, y: 160 }, { x: 606, y: 329 }, { x: 476, y: 329 }],
         },
-        // 搖桿 (SW=D7, VRX=A0, VRY=A1, GND)
+        // 搖桿 (SW=D7, VRX=A0, VRY=A1)
         {
           id: 'w5016_joy_sw',
           from: { componentId: 'nano_5016', pinId: 'D7' },
           to: { componentId: 'joy_5016', pinId: 'SW' },
           color: '#a855f7',
-          waypoints: [{ x: 576, y: 36 }, { x: 576, y: 386 }],
+          waypoints: [{ x: 404, y: 12 }, { x: 590, y: 12 }, { x: 590, y: 406 }],
         },
         {
           id: 'w5016_joy_x',
           from: { componentId: 'nano_5016', pinId: 'A0' },
           to: { componentId: 'joy_5016', pinId: 'VRX' },
           color: '#f97316',
-          waypoints: [{ x: 362, y: 120 }, { x: 562, y: 120 }, { x: 562, y: 358 }],
+          waypoints: [{ x: 362, y: 162 }, { x: 566, y: 162 }, { x: 566, y: 378 }],
         },
         {
           id: 'w5016_joy_y',
           from: { componentId: 'nano_5016', pinId: 'A1' },
           to: { componentId: 'joy_5016', pinId: 'VRY' },
           color: '#38bdf8',
-          waypoints: [{ x: 376, y: 126 }, { x: 568, y: 126 }, { x: 568, y: 372 }],
-        },
-        {
-          id: 'w5016_joy_gnd',
-          from: { componentId: 'nano_5016', pinId: 'GND_BOT' },
-          to: { componentId: 'joy_5016', pinId: 'GND' },
-          color: '#1e293b',
-          waypoints: [{ x: 554, y: 108 }, { x: 554, y: 330 }],
+          waypoints: [{ x: 376, y: 168 }, { x: 574, y: 168 }, { x: 574, y: 392 }],
         },
       ],
     },

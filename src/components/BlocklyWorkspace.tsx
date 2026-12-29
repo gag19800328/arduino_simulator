@@ -38,6 +38,7 @@ interface BlocklyWorkspaceProps {
   simulator: SimulatorState;
   diagnostics?: TranspileDiagnostic[];
   errorBlockIds?: string[];
+  visible?: boolean;
 }
 
 function appendNumberShadow(blockEl: Element, inputName: string, defaultNum: number): void {
@@ -159,7 +160,7 @@ function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
 export const BlocklyWorkspace = React.forwardRef<
   BlocklyWorkspaceHandle,
   BlocklyWorkspaceProps
->(({ initialState, onTranspile, simulator, diagnostics = [], errorBlockIds = [] }, ref) => {
+>(({ initialState, onTranspile, simulator, diagnostics = [], errorBlockIds = [], visible = true }, ref) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const prevHighlightedIdRef = useRef<string | null>(null);
@@ -310,6 +311,16 @@ export const BlocklyWorkspace = React.forwardRef<
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const raf = requestAnimationFrame(() => {
+      if (workspaceRef.current) {
+        Blockly.svgResize(workspaceRef.current);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [visible]);
 
   // Synchronize Scratch block highlight with active simulator blockId
   useEffect(() => {

@@ -58,24 +58,28 @@ public:
   void buzzerTone(unsigned int freq, unsigned long durationMs);
 
   // WS2812B 8 顆 RGB 燈條 (D4)
-  void stripSetPixel(uint8_t idx1Based, uint8_t r, uint8_t g, uint8_t b);
-  void stripFill(uint8_t r, uint8_t g, uint8_t b);
+  void stripSetPixel(int idx1Based, int r, int g, int b);
+  void stripFill(int r, int g, int b);
   void stripClear();
   void stripShow();
 
   // MAX7219 8x8 LED 點矩陣 (DIN=D12, CS=D10, CLK=D11)
   void matrixClear();
-  void matrixSetPixel(uint8_t row, uint8_t col, bool on);
+  void matrixSetPixel(int row, int col, bool on);
   void matrixShowIcon(uint8_t iconId);
-  void matrixSetBrightness(uint8_t level);
+  void matrixSetBrightness(int level);
 
   // SSD1306 128x64 I2C OLED (A4/A5, 0x3C)
   void oledClear();
-  void oledPrint(uint8_t row1Based, const char* text);
-  void oledPrint(uint8_t row1Based, const String& text);
-  void oledPrint(uint8_t row1Based, long value);
-  void oledPrint(uint8_t row1Based, int value);
-  void oledPrint(uint8_t row1Based, double value);
+  void oledPrint(int row1Based, const char* text);
+  void oledPrint(int row1Based, const String& text);
+  void oledPrint(int row1Based, long value);
+  void oledPrint(int row1Based, unsigned long value);
+  void oledPrint(int row1Based, int value);
+  void oledPrint(int row1Based, unsigned int value);
+  void oledPrint(int row1Based, float value);
+  void oledPrint(int row1Based, double value);
+  void oledPrint(int row1Based, bool value);
 
   // 感測器
   float readUltrasonicCm();
@@ -100,6 +104,8 @@ private:
   bool _bh1750Ready;
   bool _oledReady;
 
+  static void delayUsSafe(unsigned long us);
+  uint32_t dhtExpectPulse(uint8_t level, uint32_t maxCycles);
   void matrixWriteReg(uint8_t reg, uint8_t val);
   void matrixFlush();
   void oledCmd(uint8_t cmd);

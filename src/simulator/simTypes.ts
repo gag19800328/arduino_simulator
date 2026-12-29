@@ -24,6 +24,7 @@ export interface SimProgram {
   procedures: Record<string, SimBlockNode>;
   variables: DeclaredVariableInfo[];
   blockLineMap: Record<string, number[]>;
+  usesBoard5016B?: boolean;
 }
 
 export interface SimVariableState {
@@ -53,6 +54,13 @@ export interface SimSensorInputs {
   digital: Record<string, number>;
   analog: Record<string, number>;
   ultrasonicCm: number;
+  temperature?: number;
+  humidity?: number;
+  lux?: number;
+  hall?: number;
+  joyX?: number;
+  joyY?: number;
+  joyPressed?: boolean;
 }
 
 export interface SimBoard5016BState {
@@ -98,14 +106,18 @@ export interface SimSnapshot {
 export interface SimPinReadProvider {
   readDigital?: (pin: string, pins: Record<string, SimPinState>) => 0 | 1 | undefined;
   readAnalog?: (pin: string, pins: Record<string, SimPinState>) => number | undefined;
-  readUltrasonicCm?: () => number | undefined;
-  readHall?: () => number | undefined;
-  readLightLux?: () => number | undefined;
-  readTemperatureC?: () => number | undefined;
-  readHumidity?: () => number | undefined;
-  readJoystickX?: () => number | undefined;
-  readJoystickY?: () => number | undefined;
-  readJoystickPressed?: () => boolean | undefined;
+  readUltrasonicCm?: (
+    trigPin?: string,
+    echoPin?: string,
+    pins?: Record<string, SimPinState>,
+  ) => number | undefined;
+  readHall?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readLightLux?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readTemperatureC?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readHumidity?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readJoystickX?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readJoystickY?: (pins?: Record<string, SimPinState>) => number | undefined;
+  readJoystickPressed?: (pins?: Record<string, SimPinState>) => boolean | undefined;
 }
 
 interface ProcedureBlockLike extends Blockly.Block {
@@ -228,5 +240,6 @@ export function extractSimProgram(
     procedures,
     variables: transpile.variables,
     blockLineMap: transpile.blockLineMap,
+    usesBoard5016B: transpile.stats.usesBoard5016B,
   };
 }

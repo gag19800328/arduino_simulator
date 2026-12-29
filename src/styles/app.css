@@ -2347,6 +2347,192 @@ body,
   fill: #1e293b !important;
 }
 
+/* Dedicated Workspace Tabs (Blockly / Circuit / Waveform) */
+.app-tab-bar {
+  height: 40px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  z-index: 15;
+}
+
+.app-tab-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 100%;
+  padding-top: 6px;
+}
+
+.app-tab-item {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid #1e293b;
+  border-bottom: none;
+  background: #172033;
+  color: #94a3b8;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.app-tab-item:hover {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.app-tab-item.active {
+  background: #0b1220;
+  color: #f8fafc;
+  border-color: #38bdf8;
+  box-shadow: inset 0 2px 0 #38bdf8;
+}
+
+.app-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-tab-popout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.app-tab-popout-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.app-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.app-tab-badge.warn {
+  background: rgba(239, 68, 68, 0.28);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.app-tab-badge.info {
+  background: rgba(14, 165, 233, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+}
+
+.main-split.tab-hidden,
+.tab-page-host.tab-hidden {
+  display: none;
+}
+
+.tab-page-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0b1220;
+}
+
+.tab-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.circuit-page,
+.waveform-page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0b1220;
+  color: #e2e8f0;
+}
+
+.page-titlebar,
+.page-titlebar:active {
+  cursor: default;
+}
+
+.standalone-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0b1220;
+}
+
+.popout-btn {
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.sync-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sync-status-pill.connected {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+.sync-status-pill.disconnected {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  color: #fde68a;
+}
+
 @media (max-width: 960px) {
   .main-split {
     flex-direction: column;

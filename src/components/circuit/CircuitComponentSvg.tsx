@@ -441,6 +441,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         comp={comp}
         isSelected={isSelected}
         board5016B={board5016B}
+        solvedModule={solved.modules[comp.id]}
         simActive={simActive}
         onToggleButton={onToggleButton}
       />

@@ -226,6 +226,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         {stats.usesSerial && <span className="stat-chip pin-serial">Serial</span>}
         {stats.usesServo && <span className="stat-chip pin-servo">Servo.h</span>}
         {stats.usesUltrasonic && <span className="stat-chip pin-in">HC-SR04</span>}
+        {stats.usesBoard5016B && <span className="stat-chip pin-out">Board5016B</span>}
         {stats.usedPins.map((p) => (
           <span
             key={p.pin}
@@ -310,6 +311,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         simulator={simulator}
         usedPins={stats.usedPins}
         usesUltrasonic={stats.usesUltrasonic}
+        usesBoard5016B={stats.usesBoard5016B}
         selectedPort={build.port}
         selectedBoardLabel={selectedBoardLabel}
         cliAvailable={cliAvailable}

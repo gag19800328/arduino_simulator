@@ -196,6 +196,7 @@ void Board5016B::begin() {
 // 減速馬達 (L9110S: D2, D3~)
 // ==========================================
 void Board5016B::motorRun(int speed) {
+  if (!_initialized) begin();
   speed = constrain(speed, -255, 255);
   if (speed > 0) {
     digitalWrite(B5016_MOTOR_INA, LOW);
@@ -209,6 +210,7 @@ void Board5016B::motorRun(int speed) {
 }
 
 void Board5016B::motorStop() {
+  if (!_initialized) begin();
   digitalWrite(B5016_MOTOR_INA, LOW);
   digitalWrite(B5016_MOTOR_INB, LOW);
 }
@@ -217,6 +219,7 @@ void Board5016B::motorStop() {
 // 伺服馬達 (SG90: D6~)
 // ==========================================
 void Board5016B::servoWrite(int angle) {
+  if (!_initialized) begin();
   if (!_servoAttached) {
     _servo.attach(B5016_SERVO_PIN);
     _servoAttached = true;
@@ -225,38 +228,63 @@ void Board5016B::servoWrite(int angle) {
 }
 
 // ==========================================
-// 蜂鳴器 (低電位觸發: D8)
+// 蜂鳴器 (低電位觸發: D8，軟體方波避免佔用 Timer2 / D3 PWM)
 // ==========================================
+void Board5016B::delayUsSafe(unsigned long us) {
+  if (us >= 1000UL) {
+    delay(us / 1000UL);
+    us %= 1000UL;
+  }
+  if (us > 0UL) {
+    delayMicroseconds((unsigned int)us);
+  }
+}
+
 void Board5016B::buzzerSet(bool on) {
-  noTone(B5016_BUZZER_PIN);
+  if (!_initialized) begin();
   pinMode(B5016_BUZZER_PIN, OUTPUT);
   digitalWrite(B5016_BUZZER_PIN, on ? LOW : HIGH);
 }
 
 void Board5016B::buzzerTone(unsigned int freq, unsigned long durationMs) {
-  if (freq == 0) {
+  if (!_initialized) begin();
+  if (freq == 0 || durationMs == 0) {
     buzzerSet(false);
     return;
   }
-  tone(B5016_BUZZER_PIN, freq, durationMs);
+  pinMode(B5016_BUZZER_PIN, OUTPUT);
+  unsigned long halfPeriodUs = 500000UL / freq;
+  if (halfPeriodUs < 20UL) halfPeriodUs = 20UL;
+  unsigned long startMs = millis();
+  while ((unsigned long)(millis() - startMs) < durationMs) {
+    digitalWrite(B5016_BUZZER_PIN, LOW);
+    delayUsSafe(halfPeriodUs);
+    digitalWrite(B5016_BUZZER_PIN, HIGH);
+    delayUsSafe(halfPeriodUs);
+  }
+  // 低電位觸發蜂鳴器結束時務必維持 HIGH（靜音）
+  digitalWrite(B5016_BUZZER_PIN, HIGH);
 }
 
 // ==========================================
 // WS2812B 8 顆 RGB 燈條 (D4)
 // ==========================================
-void Board5016B::stripSetPixel(uint8_t idx1Based, uint8_t r, uint8_t g, uint8_t b) {
+void Board5016B::stripSetPixel(int idx1Based, int r, int g, int b) {
   if (idx1Based < 1 || idx1Based > B5016_STRIP_COUNT) return;
-  uint8_t i = idx1Based - 1;
-  _pixels[i][0] = g;
-  _pixels[i][1] = r;
-  _pixels[i][2] = b;
+  uint8_t i = (uint8_t)(idx1Based - 1);
+  _pixels[i][0] = (uint8_t)constrain(g, 0, 255);
+  _pixels[i][1] = (uint8_t)constrain(r, 0, 255);
+  _pixels[i][2] = (uint8_t)constrain(b, 0, 255);
 }
 
-void Board5016B::stripFill(uint8_t r, uint8_t g, uint8_t b) {
+void Board5016B::stripFill(int r, int g, int b) {
+  uint8_t cg = (uint8_t)constrain(g, 0, 255);
+  uint8_t cr = (uint8_t)constrain(r, 0, 255);
+  uint8_t cb = (uint8_t)constrain(b, 0, 255);
   for (uint8_t i = 0; i < B5016_STRIP_COUNT; i++) {
-    _pixels[i][0] = g;
-    _pixels[i][1] = r;
-    _pixels[i][2] = b;
+    _pixels[i][0] = cg;
+    _pixels[i][1] = cr;
+    _pixels[i][2] = cb;
   }
 }
 
@@ -266,30 +294,36 @@ void Board5016B::stripClear() {
 }
 
 void Board5016B::stripShow() {
+  if (!_initialized) begin();
 #if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega328__) || defined(__AVR_ATmega168__)
-  // D4 位於 PORTD bit 4，以 16MHz 精確時序輸出 GRB 位元流
+  // D4 位於 PORTD bit 4，16MHz 下精確 20 cycles (1250ns/bit)：
+  // T0H = 6 cycles (375ns), T0L = 14 cycles (875ns)
+  // T1H = 13 cycles (812.5ns), T1L = 7 cycles (437.5ns)
   const uint8_t* ptr = &_pixels[0][0];
   uint16_t count = sizeof(_pixels);
-  uint8_t hi = PORTD | (1 << 4);
-  uint8_t lo = PORTD & ~(1 << 4);
   uint8_t b = 0;
   uint8_t bitCount = 0;
 
   noInterrupts();
+  uint8_t hi = PORTD | (1 << 4);
+  uint8_t lo = PORTD & ~(1 << 4);
   asm volatile(
     "head_%=:\n\t"
     "ld   %[byte], %a[ptr]+\n\t"
     "ldi  %[bit], 8\n\t"
     "loop_%=:\n\t"
     "out  %[port], %[hi]\n\t"
+    "rjmp .+0\n\t"
+    "rjmp .+0\n\t"
     "sbrs %[byte], 7\n\t"
     "out  %[port], %[lo]\n\t"
     "lsl  %[byte]\n\t"
     "rjmp .+0\n\t"
     "rjmp .+0\n\t"
-    "rjmp .+0\n\t"
+    "nop\n\t"
     "out  %[port], %[lo]\n\t"
     "rjmp .+0\n\t"
+    "nop\n\t"
     "dec  %[bit]\n\t"
     "brne loop_%= \n\t"
     "sbiw %[cnt], 1\n\t"
@@ -297,16 +331,17 @@ void Board5016B::stripShow() {
     : [ptr] "+e" (ptr),
       [cnt] "+w" (count),
       [byte] "+r" (b),
-      [bit] "+r" (bitCount)
+      [bit] "+d" (bitCount)
     : [port] "I" (_SFR_IO_ADDR(PORTD)),
       [hi] "r" (hi),
       [lo] "r" (lo)
+    : "cc", "memory"
   );
   interrupts();
 #else
   (void)_pixels;
 #endif
-  delayMicroseconds(60);
+  delayMicroseconds(300); // WS2812B-V5 相容重置時間 (>=280us)
 }
 
 // ==========================================
@@ -326,22 +361,25 @@ void Board5016B::matrixFlush() {
 }
 
 void Board5016B::matrixClear() {
+  if (!_initialized) begin();
   memset(_matrixBuf, 0, sizeof(_matrixBuf));
   matrixFlush();
 }
 
-void Board5016B::matrixSetPixel(uint8_t row, uint8_t col, bool on) {
-  if (row >= 8 || col >= 8) return;
+void Board5016B::matrixSetPixel(int row, int col, bool on) {
+  if (!_initialized) begin();
+  if (row < 0 || row >= 8 || col < 0 || col >= 8) return;
   uint8_t mask = (uint8_t)(0x80 >> col);
   if (on) {
     _matrixBuf[row] |= mask;
   } else {
     _matrixBuf[row] &= (uint8_t)(~mask);
   }
-  matrixWriteReg(row + 1, _matrixBuf[row]);
+  matrixWriteReg((uint8_t)(row + 1), _matrixBuf[row]);
 }
 
 void Board5016B::matrixShowIcon(uint8_t iconId) {
+  if (!_initialized) begin();
   if (iconId >= 10) iconId = 0;
   for (uint8_t row = 0; row < 8; row++) {
     _matrixBuf[row] = pgm_read_byte(&B5016_ICONS[iconId][row]);
@@ -349,8 +387,9 @@ void Board5016B::matrixShowIcon(uint8_t iconId) {
   matrixFlush();
 }
 
-void Board5016B::matrixSetBrightness(uint8_t level) {
-  matrixWriteReg(0x0A, level > 15 ? 15 : level);
+void Board5016B::matrixSetBrightness(int level) {
+  if (!_initialized) begin();
+  matrixWriteReg(0x0A, (uint8_t)constrain(level, 0, 15));
 }
 
 // ==========================================
@@ -395,6 +434,8 @@ void Board5016B::oledInit() {
 }
 
 void Board5016B::oledClear() {
+  if (!_initialized) begin();
+  if (!_oledReady) oledInit();
   if (!_oledReady) return;
   for (uint8_t page = 0; page < 8; page++) {
     oledCmd(0xB0 + page);
@@ -411,11 +452,13 @@ void Board5016B::oledClear() {
   }
 }
 
-void Board5016B::oledPrint(uint8_t row1Based, const char* text) {
-  if (!_oledReady || !text) return;
-  if (row1Based < 1) row1Based = 1;
-  if (row1Based > 4) row1Based = 4;
-  uint8_t page = (row1Based - 1) * 2; // 4 行對應第 0, 2, 4, 6 頁
+void Board5016B::oledPrint(int row1Based, const char* text) {
+  if (!_initialized) begin();
+  if (!text) return;
+  if (!_oledReady) oledInit();
+  if (!_oledReady) return;
+  row1Based = constrain(row1Based, 1, 4);
+  uint8_t page = (uint8_t)((row1Based - 1) * 2); // 4 行對應第 0, 2, 4, 6 頁
 
   oledCmd(0xB0 + page);
   oledCmd(0x00);
@@ -446,24 +489,42 @@ void Board5016B::oledPrint(uint8_t row1Based, const char* text) {
   }
 }
 
-void Board5016B::oledPrint(uint8_t row1Based, const String& text) {
+void Board5016B::oledPrint(int row1Based, const String& text) {
   oledPrint(row1Based, text.c_str());
 }
 
-void Board5016B::oledPrint(uint8_t row1Based, long value) {
+void Board5016B::oledPrint(int row1Based, long value) {
   char buf[16];
   ltoa(value, buf, 10);
   oledPrint(row1Based, buf);
 }
 
-void Board5016B::oledPrint(uint8_t row1Based, int value) {
+void Board5016B::oledPrint(int row1Based, unsigned long value) {
+  char buf[16];
+  ultoa(value, buf, 10);
+  oledPrint(row1Based, buf);
+}
+
+void Board5016B::oledPrint(int row1Based, int value) {
   oledPrint(row1Based, (long)value);
 }
 
-void Board5016B::oledPrint(uint8_t row1Based, double value) {
+void Board5016B::oledPrint(int row1Based, unsigned int value) {
+  oledPrint(row1Based, (unsigned long)value);
+}
+
+void Board5016B::oledPrint(int row1Based, float value) {
+  oledPrint(row1Based, (double)value);
+}
+
+void Board5016B::oledPrint(int row1Based, double value) {
   char buf[18];
   dtostrf(value, 0, 1, buf);
   oledPrint(row1Based, buf);
+}
+
+void Board5016B::oledPrint(int row1Based, bool value) {
+  oledPrint(row1Based, value ? "true" : "false");
 }
 
 // ==========================================
@@ -482,12 +543,14 @@ void Board5016B::bh1750Init() {
 }
 
 float Board5016B::readLightLux() {
+  if (!_initialized) begin();
   if (!_bh1750Ready) bh1750Init();
   if (!_bh1750Ready) return -1.0f;
   if (Wire.requestFrom((uint8_t)B5016_BH1750_ADDR, (uint8_t)2) == 2) {
     uint16_t raw = ((uint16_t)Wire.read() << 8) | Wire.read();
     return raw / 1.2f;
   }
+  _bh1750Ready = false;
   return -1.0f;
 }
 
@@ -495,6 +558,7 @@ float Board5016B::readLightLux() {
 // 超音波感測器 HC-SR04 (TRIG=A2, ECHO=A3)
 // ==========================================
 float Board5016B::readUltrasonicCm() {
+  if (!_initialized) begin();
   digitalWrite(B5016_TRIG_PIN, LOW);
   delayMicroseconds(2);
   digitalWrite(B5016_TRIG_PIN, HIGH);
@@ -508,14 +572,31 @@ float Board5016B::readUltrasonicCm() {
 // ==========================================
 // 溫濕度感測器 DHT11 (D5~)
 // ==========================================
+uint32_t Board5016B::dhtExpectPulse(uint8_t level, uint32_t maxCycles) {
+  uint32_t count = 0;
+  while (digitalRead(B5016_DHT_PIN) == level) {
+    if (count++ >= maxCycles) {
+      return 0xFFFFFFFFUL;
+    }
+  }
+  return count;
+}
+
 bool Board5016B::readDhtRaw() {
   unsigned long now = millis();
-  if (_dhtValid && (now - _lastDhtMs < 1000UL)) {
+  if (_dhtValid && (unsigned long)(now - _lastDhtMs) < 1000UL) {
     return true;
   }
-  _lastDhtMs = now;
 
   uint8_t data[5] = {0, 0, 0, 0, 0};
+  uint32_t lowCycles[40];
+  uint32_t highCycles[40];
+
+#ifdef F_CPU
+  const uint32_t maxCycles = (uint32_t)(F_CPU / 1000UL);
+#else
+  const uint32_t maxCycles = 16000UL;
+#endif
 
   pinMode(B5016_DHT_PIN, OUTPUT);
   digitalWrite(B5016_DHT_PIN, LOW);
@@ -523,58 +604,62 @@ bool Board5016B::readDhtRaw() {
   digitalWrite(B5016_DHT_PIN, HIGH);
   delayMicroseconds(40);
   pinMode(B5016_DHT_PIN, INPUT_PULLUP);
+  delayMicroseconds(10);
 
-  auto waitLevel = [](uint8_t level, unsigned long timeoutUs) -> unsigned long {
-    unsigned long start = micros();
-    while (digitalRead(B5016_DHT_PIN) != level) {
-      if ((micros() - start) > timeoutUs) return 0;
-    }
-    return micros() - start;
-  };
-
-  if (!waitLevel(LOW, 120)) return false;
-  if (!waitLevel(HIGH, 120)) return false;
-  if (!waitLevel(LOW, 120)) return false;
-
+  // 停用中斷期間改以迴圈計數，避免 micros() 依賴 Timer0 溢位失真
   noInterrupts();
+  if (dhtExpectPulse(HIGH, maxCycles) == 0xFFFFFFFFUL) {
+    interrupts();
+    return false;
+  }
+  if (dhtExpectPulse(LOW, maxCycles) == 0xFFFFFFFFUL) {
+    interrupts();
+    return false;
+  }
+  if (dhtExpectPulse(HIGH, maxCycles) == 0xFFFFFFFFUL) {
+    interrupts();
+    return false;
+  }
+
   for (uint8_t i = 0; i < 40; i++) {
-    unsigned long lowStart = micros();
-    while (digitalRead(B5016_DHT_PIN) == LOW) {
-      if ((micros() - lowStart) > 100) {
-        interrupts();
-        return false;
-      }
+    lowCycles[i] = dhtExpectPulse(LOW, maxCycles);
+    if (lowCycles[i] == 0xFFFFFFFFUL) {
+      interrupts();
+      return false;
     }
-    unsigned long highStart = micros();
-    while (digitalRead(B5016_DHT_PIN) == HIGH) {
-      if ((micros() - highStart) > 120) {
-        interrupts();
-        return false;
-      }
-    }
-    unsigned long highDur = micros() - highStart;
-    data[i / 8] <<= 1;
-    if (highDur > 40) {
-      data[i / 8] |= 1;
+    highCycles[i] = dhtExpectPulse(HIGH, maxCycles);
+    if (highCycles[i] == 0xFFFFFFFFUL) {
+      interrupts();
+      return false;
     }
   }
   interrupts();
+
+  for (uint8_t i = 0; i < 40; i++) {
+    data[i / 8] <<= 1;
+    if (highCycles[i] > lowCycles[i]) {
+      data[i / 8] |= 1;
+    }
+  }
 
   uint8_t checksum = (uint8_t)(data[0] + data[1] + data[2] + data[3]);
   if (data[4] != checksum) return false;
 
   _lastHumi = data[0] + data[1] * 0.1f;
   _lastTemp = data[2] + data[3] * 0.1f;
+  _lastDhtMs = millis();
   _dhtValid = true;
   return true;
 }
 
 float Board5016B::readTemperatureC() {
+  if (!_initialized) begin();
   if (readDhtRaw() || _dhtValid) return _lastTemp;
   return -1.0f;
 }
 
 float Board5016B::readHumidity() {
+  if (!_initialized) begin();
   if (readDhtRaw() || _dhtValid) return _lastHumi;
   return -1.0f;
 }
@@ -583,17 +668,21 @@ float Board5016B::readHumidity() {
 // 霍爾感測器 (A6) 與 搖桿 (D7, A0, A1)
 // ==========================================
 int Board5016B::readHall() {
+  if (!_initialized) begin();
   return analogRead(B5016_HALL_PIN);
 }
 
 int Board5016B::readJoystickX() {
+  if (!_initialized) begin();
   return analogRead(B5016_JOY_X);
 }
 
 int Board5016B::readJoystickY() {
+  if (!_initialized) begin();
   return analogRead(B5016_JOY_Y);
 }
 
 bool Board5016B::isJoystickPressed() {
+  if (!_initialized) begin();
   return digitalRead(B5016_JOY_SW) == LOW;
 }

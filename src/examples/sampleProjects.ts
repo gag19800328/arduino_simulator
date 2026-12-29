@@ -542,21 +542,51 @@ export const SAMPLE_PROJECTS: SampleProject[] = [
                                                           inputs: {
                                                             CONDITION: {
                                                               block: {
-                                                                type: 'op_compare',
-                                                                fields: { OP: '<' },
+                                                                type: 'op_logic',
+                                                                fields: { OP: '&&' },
                                                                 inputs: {
                                                                   A: {
                                                                     block: {
-                                                                      type: 'variables_get',
-                                                                      fields: {
-                                                                        VAR: { id: 'var_b5016_dist' },
+                                                                      type: 'op_compare',
+                                                                      fields: { OP: '>' },
+                                                                      inputs: {
+                                                                        A: {
+                                                                          block: {
+                                                                            type: 'variables_get',
+                                                                            fields: {
+                                                                              VAR: { id: 'var_b5016_dist' },
+                                                                            },
+                                                                          },
+                                                                        },
+                                                                        B: {
+                                                                          block: {
+                                                                            type: 'op_number',
+                                                                            fields: { NUM: 0 },
+                                                                          },
+                                                                        },
                                                                       },
                                                                     },
                                                                   },
                                                                   B: {
                                                                     block: {
-                                                                      type: 'op_number',
-                                                                      fields: { NUM: 20 },
+                                                                      type: 'op_compare',
+                                                                      fields: { OP: '<' },
+                                                                      inputs: {
+                                                                        A: {
+                                                                          block: {
+                                                                            type: 'variables_get',
+                                                                            fields: {
+                                                                              VAR: { id: 'var_b5016_dist' },
+                                                                            },
+                                                                          },
+                                                                        },
+                                                                        B: {
+                                                                          block: {
+                                                                            type: 'op_number',
+                                                                            fields: { NUM: 20 },
+                                                                          },
+                                                                        },
+                                                                      },
                                                                     },
                                                                   },
                                                                 },

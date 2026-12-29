@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, Blocks, CircuitBoard, ExternalLink } from 'lucide-react';
 import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/BlocklyWorkspace';
 import { CodePanel } from './components/CodePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -23,10 +24,26 @@ import {
   parseSb3File,
 } from './sb3/sb3Importer';
 import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
+import {
+  createSenderId,
+  createTabSyncChannel,
+  openStandaloneTab,
+  type TabSyncMessage,
+  type TabSyncPayload,
+} from './sync/tabSync';
 
 const STORAGE_KEY_STATE = 'arduino_scratch_workspace_v1';
 const STORAGE_KEY_NAME = 'arduino_scratch_project_name_v1';
 const STORAGE_KEY_CIRCUIT = 'arduino_scratch_circuit_v1';
+
+type WorkspaceTab = 'editor' | 'circuit' | 'waveform';
+
+const SAMPLE_CIRCUIT_PRESET_MAP: Record<string, string> = {
+  blink: 'uno-blink',
+  'button-led': 'uno-button-led',
+  'pwm-breathing': 'nano-pwm',
+  'board-5016b-demo': 'board-5016b',
+};
 
 function cloneCircuitState(state: CircuitState): CircuitState {
   return {
@@ -35,6 +52,7 @@ function cloneCircuitState(state: CircuitState): CircuitState {
       ...w,
       from: { ...w.from },
       to: { ...w.to },
+      ...(w.waypoints ? { waypoints: w.waypoints.map((pt) => ({ ...pt })) } : {}),
     })),
   };
 }
@@ -112,12 +130,18 @@ const EMPTY_RESULT: TranspileResult = {
     usesSerial: false,
     usesServo: false,
     usesUltrasonic: false,
+    usesBoard5016B: false,
   },
 };
 
 export const App: React.FC = () => {
   const workspaceRef = useRef<BlocklyWorkspaceHandle | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const senderIdRef = useRef<string>(createSenderId());
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const circuitRevRef = useRef<number>(0);
+  const lastCircuitSenderRef = useRef<string>(senderIdRef.current);
 
   const [initialState] = useState<Record<string, unknown>>(loadInitialWorkspaceState);
   const [projectName, setProjectName] = useState<string>(loadInitialProjectName);
@@ -134,6 +158,18 @@ export const App: React.FC = () => {
   const circuitStateRef = useRef<CircuitState>(circuitState);
   circuitStateRef.current = circuitState;
 
+  const handleChangeCircuit: React.Dispatch<React.SetStateAction<CircuitState>> = useCallback(
+    (action) => {
+      const prev = circuitStateRef.current;
+      const next = typeof action === 'function' ? action(prev) : action;
+      circuitStateRef.current = next;
+      circuitRevRef.current += 1;
+      lastCircuitSenderRef.current = senderIdRef.current;
+      setCircuitState(next);
+    },
+    [],
+  );
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_CIRCUIT, JSON.stringify(circuitState));
@@ -148,17 +184,118 @@ export const App: React.FC = () => {
     circuitState,
     circuitStateRef,
   );
+  const simulatorRef = useRef(simulator);
+  simulatorRef.current = simulator;
   const stopSimRef = useRef(simulator.stop);
   stopSimRef.current = simulator.stop;
   const simPhaseRef = useRef(simulator.snapshot.phase);
   simPhaseRef.current = simulator.snapshot.phase;
+
   const [extraNotes, setExtraNotes] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
-  const [waveformOpen, setWaveformOpen] = useState<boolean>(false);
-  const [circuitOpen, setCircuitOpen] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
+  const [visitedTabs, setVisitedTabs] = useState<{ circuit: boolean; waveform: boolean }>({
+    circuit: false,
+    waveform: false,
+  });
   const [leftPercent, setLeftPercent] = useState<number>(58);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
+
+  const syncPayloadRef = useRef<TabSyncPayload>({
+    projectName,
+    circuit: circuitState,
+    circuitRev: circuitRevRef.current,
+    circuitSenderId: lastCircuitSenderRef.current,
+    snapshot: simulator.snapshot,
+    solved: simulator.solvedCircuit,
+    waveformSamples: simulator.waveformSamples,
+    usedPins: transpileResult.stats.usedPins,
+    variables: transpileResult.variables,
+    speed: simulator.speed,
+  });
+  syncPayloadRef.current = {
+    projectName,
+    circuit: circuitState,
+    circuitRev: circuitRevRef.current,
+    circuitSenderId: lastCircuitSenderRef.current,
+    snapshot: simulator.snapshot,
+    solved: simulator.solvedCircuit,
+    waveformSamples: simulator.waveformSamples,
+    usedPins: transpileResult.stats.usedPins,
+    variables: transpileResult.variables,
+    speed: simulator.speed,
+  };
+
+  // Master BroadcastChannel sync with popped-out Circuit / Waveform browser tabs
+  useEffect(() => {
+    const channel = createTabSyncChannel();
+    channelRef.current = channel;
+    if (!channel) return;
+
+    channel.onmessage = (event: MessageEvent<TabSyncMessage>) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'REQUEST_SYNC') {
+        channel.postMessage({
+          type: 'SYNC_STATE',
+          senderId: senderIdRef.current,
+          payload: syncPayloadRef.current,
+        } satisfies TabSyncMessage);
+      } else if (msg.type === 'CIRCUIT_UPDATE') {
+        if (msg.senderId === senderIdRef.current) return;
+        if (msg.circuitRev < circuitRevRef.current) return;
+        const checked = validateCircuitState(msg.circuit);
+        if (!checked.ok) return;
+        circuitRevRef.current = msg.circuitRev;
+        lastCircuitSenderRef.current = msg.senderId;
+        circuitStateRef.current = checked.state;
+        setCircuitState(checked.state);
+      } else if (msg.type === 'SIM_COMMAND') {
+        const sim = simulatorRef.current;
+        if (msg.command === 'run') sim.run();
+        else if (msg.command === 'pause') sim.pause();
+        else if (msg.command === 'step') sim.step();
+        else if (msg.command === 'stop') sim.stop();
+        else if (msg.command === 'clearWaveform') sim.clearWaveform();
+        else if (msg.command === 'setSpeed') sim.setSpeed(msg.speed);
+      }
+    };
+
+    return () => {
+      channel.close();
+      channelRef.current = null;
+    };
+  }, []);
+
+  // Broadcast latest state whenever project, circuit, simulator snapshot, or waveforms change
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!channel) return;
+    channel.postMessage({
+      type: 'SYNC_STATE',
+      senderId: senderIdRef.current,
+      payload: syncPayloadRef.current,
+    } satisfies TabSyncMessage);
+  }, [
+    projectName,
+    circuitState,
+    simulator.snapshot,
+    simulator.solvedCircuit,
+    simulator.waveformSamples,
+    simulator.speed,
+    transpileResult.stats.usedPins,
+    transpileResult.variables,
+  ]);
+
+  const switchTab = (tab: WorkspaceTab) => {
+    setActiveTab(tab);
+    if (tab === 'circuit' && !visitedTabs.circuit) {
+      setVisitedTabs((prev) => ({ ...prev, circuit: true }));
+    } else if (tab === 'waveform' && !visitedTabs.waveform) {
+      setVisitedTabs((prev) => ({ ...prev, waveform: true }));
+    }
+  };
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((message: string) => {
@@ -224,8 +361,18 @@ export const App: React.FC = () => {
     if (!sample || !workspaceRef.current) return;
     workspaceRef.current.loadState(sample.state);
     setProjectName(sample.id.replace(/-/g, '_'));
-    setExtraNotes([`已載入範例：${sample.title} — ${sample.description}`]);
-    showToast(`已載入範例「${sample.title}」`);
+    const presetId = SAMPLE_CIRCUIT_PRESET_MAP[sampleId];
+    const preset = presetId ? CIRCUIT_PRESETS.find((p) => p.id === presetId) : undefined;
+    if (preset) {
+      handleChangeCircuit(cloneCircuitState(preset.state));
+      setExtraNotes([
+        `已載入範例：${sample.title} — ${sample.description}（已同步載入電路預設「${preset.name}」）`,
+      ]);
+      showToast(`已載入範例「${sample.title}」並切換電路預設「${preset.name}」`);
+    } else {
+      setExtraNotes([`已載入範例：${sample.title} — ${sample.description}`]);
+      showToast(`已載入範例「${sample.title}」`);
+    }
   };
 
   const handleImportSb3File = async (file: File) => {
@@ -300,7 +447,7 @@ export const App: React.FC = () => {
       // 2. 電路驗證通過後才安全載入積木工作區（內建暫存 Workspace 驗證與回復）
       workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
       if (validatedCircuit) {
-        setCircuitState(validatedCircuit);
+        handleChangeCircuit(validatedCircuit);
       }
       setProjectName(parsed.projectName || file.name.replace(/\.json$/i, ''));
       setExtraNotes([`已開啟專案檔：${file.name}`]);
@@ -348,6 +495,23 @@ export const App: React.FC = () => {
     showToast('已清空工作區並恢復預設起點');
   };
 
+  const handlePopOut = (view: 'circuit' | 'waveform') => {
+    const win = openStandaloneTab(view);
+    if (!win) {
+      showToast('瀏覽器阻擋了新分頁，請允許此網站開啟彈出視窗');
+    } else {
+      showToast(
+        view === 'circuit'
+          ? '已於新瀏覽器分頁開啟「電路模擬器」（即時同步）'
+          : '已於新瀏覽器分頁開啟「波形視窗」（即時同步）',
+      );
+    }
+  };
+
+  const warningCount = simulator.solvedCircuit.warnings.length;
+  const sampleCount = simulator.waveformSamples.length;
+  const simPhase = simulator.snapshot.phase;
+
   return (
     <div className="app-shell">
       <HeaderBar
@@ -358,13 +522,92 @@ export const App: React.FC = () => {
         onOpenProjectFile={handleOpenProjectFile}
         onSaveProject={handleSaveProject}
         onClearWorkspace={handleClearWorkspace}
-        waveformOpen={waveformOpen}
-        onToggleWaveform={() => setWaveformOpen((o) => !o)}
-        circuitOpen={circuitOpen}
-        onToggleCircuit={() => setCircuitOpen((o) => !o)}
       />
 
-      <main className="main-split" ref={splitContainerRef}>
+      {/* Primary Workspace Tabs */}
+      <nav className="app-tab-bar" aria-label="工作區分頁">
+        <div className="app-tab-group" role="tablist">
+          <div className={`app-tab-item ${activeTab === 'editor' ? 'active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'editor'}
+              className="app-tab-btn"
+              onClick={() => switchTab('editor')}
+            >
+              <Blocks size={14} />
+              <span>積木與程式碼</span>
+            </button>
+          </div>
+
+          <div className={`app-tab-item ${activeTab === 'circuit' ? 'active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'circuit'}
+              className="app-tab-btn"
+              onClick={() => switchTab('circuit')}
+            >
+              <CircuitBoard size={14} />
+              <span>電路模擬</span>
+              {warningCount > 0 && (
+                <span className="app-tab-badge warn">{warningCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="app-tab-popout-btn"
+              onClick={() => handlePopOut('circuit')}
+              title="在新瀏覽器分頁獨立開啟電路模擬器"
+              aria-label="在新瀏覽器分頁開啟電路模擬器"
+            >
+              <ExternalLink size={12} />
+            </button>
+          </div>
+
+          <div className={`app-tab-item ${activeTab === 'waveform' ? 'active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'waveform'}
+              className="app-tab-btn"
+              onClick={() => switchTab('waveform')}
+            >
+              <Activity size={14} />
+              <span>波形視窗</span>
+              {sampleCount > 0 && (
+                <span className="app-tab-badge info">{sampleCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="app-tab-popout-btn"
+              onClick={() => handlePopOut('waveform')}
+              title="在新瀏覽器分頁獨立開啟波形視窗"
+              aria-label="在新瀏覽器分頁開啟波形視窗"
+            >
+              <ExternalLink size={12} />
+            </button>
+          </div>
+        </div>
+
+        {simPhase !== 'idle' && (
+          <span className={`sim-state-badge ${simPhase}`}>
+            {simPhase === 'running'
+              ? '模擬執行中'
+              : simPhase === 'paused'
+                ? '單步暫停'
+                : '模擬結束'}
+            {' · '}第 {simulator.snapshot.stepCount} 步
+          </span>
+        )}
+      </nav>
+
+      {/* Tab 1: Blockly Workspace + Code Panel (kept mounted to preserve workspace ref) */}
+      <main
+        className={`main-split ${activeTab !== 'editor' ? 'tab-hidden' : ''}`}
+        ref={splitContainerRef}
+      >
         <section
           className="workspace-pane"
           style={{ width: `${leftPercent}%` }}
@@ -377,6 +620,7 @@ export const App: React.FC = () => {
             simulator={simulator}
             diagnostics={transpileResult.diagnostics}
             errorBlockIds={transpileResult.errorBlockIds}
+            visible={activeTab === 'editor'}
           />
         </section>
 
@@ -397,6 +641,51 @@ export const App: React.FC = () => {
         />
       </main>
 
+      {/* Tab 2: Dedicated Circuit Simulator Tab */}
+      {visitedTabs.circuit && (
+        <div className={`tab-page-host ${activeTab !== 'circuit' ? 'tab-hidden' : ''}`}>
+          <ErrorBoundary
+            title="電路模擬視窗"
+            onReset={() => {
+              handleChangeCircuit(cloneCircuitState(CIRCUIT_PRESETS[0].state));
+            }}
+          >
+            <Suspense fallback={<div className="tab-loading">載入電路模擬器中…</div>}>
+              <LazyCircuitWindow
+                active={activeTab === 'circuit'}
+                mode="tab"
+                onPopOut={() => handlePopOut('circuit')}
+                circuit={circuitState}
+                onChangeCircuit={handleChangeCircuit}
+                simulator={simulator}
+                solved={simulator.solvedCircuit}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {/* Tab 3: Dedicated Waveform Viewer Tab */}
+      {visitedTabs.waveform && (
+        <div className={`tab-page-host ${activeTab !== 'waveform' ? 'tab-hidden' : ''}`}>
+          <ErrorBoundary
+            title="波形視窗"
+            onReset={() => switchTab('editor')}
+          >
+            <Suspense fallback={<div className="tab-loading">載入波形顯示器中…</div>}>
+              <LazyWaveformWindow
+                active={activeTab === 'waveform'}
+                mode="tab"
+                onPopOut={() => handlePopOut('waveform')}
+                simulator={simulator}
+                usedPins={transpileResult.stats.usedPins}
+                variables={transpileResult.variables}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
+
       {pendingSb3 && (
         <Sb3ImportModal
           fileName={pendingSb3.fileName}
@@ -406,43 +695,6 @@ export const App: React.FC = () => {
           }
           onCancel={() => setPendingSb3(null)}
         />
-      )}
-
-      {waveformOpen && (
-        <ErrorBoundary
-          title="波形視窗"
-          onReset={() => setWaveformOpen(false)}
-        >
-          <Suspense fallback={null}>
-            <LazyWaveformWindow
-              open={waveformOpen}
-              onClose={() => setWaveformOpen(false)}
-              simulator={simulator}
-              usedPins={transpileResult.stats.usedPins}
-              variables={transpileResult.variables}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
-
-      {circuitOpen && (
-        <ErrorBoundary
-          title="電路模擬視窗"
-          onReset={() => {
-            setCircuitState(cloneCircuitState(CIRCUIT_PRESETS[0].state));
-          }}
-        >
-          <Suspense fallback={null}>
-            <LazyCircuitWindow
-              open={circuitOpen}
-              onClose={() => setCircuitOpen(false)}
-              circuit={circuitState}
-              onChangeCircuit={setCircuitState}
-              simulator={simulator}
-              solved={simulator.solvedCircuit}
-            />
-          </Suspense>
-        </ErrorBoundary>
       )}
 
       {toast && (

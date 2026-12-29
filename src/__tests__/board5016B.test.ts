@@ -8,6 +8,7 @@ import { validateCircuitState } from '../circuit/circuitValidator';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 import { generateArduinoCode } from '../generator/arduinoGenerator';
 import { ArduinoSimulator, extractSimProgram } from '../simulator/arduinoSimulator';
+import { getStandaloneViewFromLocation } from '../sync/tabSync';
 
 describe('FabLab-NKNU 5016B board support', () => {
   beforeAll(() => {
@@ -358,5 +359,310 @@ describe('FabLab-NKNU 5016B board support', () => {
       ),
     };
     expect(validateCircuitState(bad).ok).toBe(false);
+  });
+
+  it('solves all 11 5016B modules as powered, signalConnected, and active with zero warnings', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'board-5016b')!;
+    const solved = solveCircuit(
+      preset.state,
+      {
+        '2': { pin: '2', mode: 'OUTPUT', value: 0 },
+        '3': { pin: '3', mode: 'PWM', value: 200 },
+        '4': { pin: '4', mode: 'OUTPUT', value: 1 },
+        '5': { pin: '5', mode: 'INPUT', value: 1 },
+        '6': { pin: '6', mode: 'SERVO', value: 120 },
+        '7': { pin: '7', mode: 'INPUT_PULLUP', value: 1 },
+        '8': { pin: '8', mode: 'OUTPUT', value: 0 },
+        '10': { pin: '10', mode: 'OUTPUT', value: 1 },
+        '11': { pin: '11', mode: 'OUTPUT', value: 0 },
+        '12': { pin: '12', mode: 'OUTPUT', value: 0 },
+        A2: { pin: 'A2', mode: 'OUTPUT', value: 0 },
+        A3: { pin: 'A3', mode: 'INPUT', value: 0 },
+      },
+      true,
+    );
+
+    expect(solved.warnings).toEqual([]);
+    const moduleIds = preset.state.components
+      .filter((c) => c.type !== 'arduino_nano')
+      .map((c) => c.id);
+    expect(moduleIds).toHaveLength(11);
+    for (const id of moduleIds) {
+      expect(solved.modules[id], `module ${id} should exist`).toBeDefined();
+      expect(solved.modules[id].powered, `module ${id} powered`).toBe(true);
+      expect(solved.modules[id].signalConnected, `module ${id} signalConnected`).toBe(true);
+      expect(solved.modules[id].active, `module ${id} active`).toBe(true);
+      expect(solved.modules[id].issue, `module ${id} issue`).toBeUndefined();
+    }
+  });
+
+  it('powers down modules and drops sensor readings when 5V or GND rail is removed, and warns on reversed polarity', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'board-5016b')!;
+
+    // Remove main 5V feed wire from Nano 5V pin
+    const no5v = {
+      ...preset.state,
+      wires: preset.state.wires.filter((w) => w.id !== 'w5016_5v_right'),
+    };
+    const solvedNo5v = solveCircuit(
+      no5v,
+      {
+        '6': { pin: '6', mode: 'SERVO', value: 150 },
+        '8': { pin: '8', mode: 'OUTPUT', value: 0 },
+      },
+      true,
+    );
+    for (const id of [
+      'servo_5016',
+      'buzzer_5016',
+      'strip_5016',
+      'matrix_5016',
+      'oled_5016',
+      'hall_5016',
+      'joy_5016',
+    ]) {
+      expect(solvedNo5v.modules[id].powered, `${id} without 5V`).toBe(false);
+      expect(solvedNo5v.modules[id].active, `${id} inactive without 5V`).toBe(false);
+    }
+    expect(solvedNo5v.modules.buzzer_5016.buzzerOn).toBe(false);
+    expect(solvedNo5v.analogInputs.A6).toBeUndefined();
+    expect(solvedNo5v.analogInputs.A0).toBeUndefined();
+    expect(solvedNo5v.analogInputs.A1).toBeUndefined();
+
+    // Remove main GND feed wire from Nano GND_BOT pin
+    const noGnd = {
+      ...preset.state,
+      wires: preset.state.wires.filter((w) => w.id !== 'w5016_gnd_right'),
+    };
+    const solvedNoGnd = solveCircuit(noGnd, {}, true);
+    expect(solvedNoGnd.modules.hall_5016.powered).toBe(false);
+    expect(solvedNoGnd.modules.joy_5016.powered).toBe(false);
+    expect(solvedNoGnd.analogInputs.A6).toBeUndefined();
+
+    // Reverse polarity on hall_5016 (swap VCC/GND on Nano rails)
+    const reversed = {
+      components: [
+        { id: 'nano_1', type: 'arduino_nano' as const, x: 100, y: 100 },
+        { id: 'hall_1', type: 'hall_sensor' as const, x: 400, y: 100, hallValue: 512 },
+      ],
+      wires: [
+        {
+          id: 'wr_vcc',
+          from: { componentId: 'nano_1', pinId: 'GND_BOT' },
+          to: { componentId: 'hall_1', pinId: 'VCC' },
+          color: '#ef4444',
+        },
+        {
+          id: 'wr_gnd',
+          from: { componentId: 'nano_1', pinId: '5V' },
+          to: { componentId: 'hall_1', pinId: 'GND' },
+          color: '#1e293b',
+        },
+      ],
+    };
+    const solvedRev = solveCircuit(reversed, {}, true);
+    expect(solvedRev.warnings.some((w) => w.code === 'POWER_REVERSE')).toBe(true);
+    expect(solvedRev.modules.hall_1.powered).toBe(false);
+  });
+
+  it('solves L9110S dc_motor forward, reverse, stop, and disconnected states accurately', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'board-5016b')!;
+
+    const fwd = solveCircuit(
+      preset.state,
+      {
+        '2': { pin: '2', mode: 'OUTPUT', value: 0 },
+        '3': { pin: '3', mode: 'PWM', value: 200 },
+      },
+      true,
+    );
+    expect(fwd.modules.motor_5016.motorSpeed).toBe(200);
+
+    const rev = solveCircuit(
+      preset.state,
+      {
+        '2': { pin: '2', mode: 'OUTPUT', value: 1 },
+        '3': { pin: '3', mode: 'PWM', value: 75 },
+      },
+      true,
+    );
+    expect(rev.modules.motor_5016.motorSpeed).toBe(-180);
+
+    const stopped = solveCircuit(
+      preset.state,
+      {
+        '2': { pin: '2', mode: 'OUTPUT', value: 0 },
+        '3': { pin: '3', mode: 'PWM', value: 0 },
+      },
+      true,
+    );
+    expect(stopped.modules.motor_5016.motorSpeed).toBe(0);
+
+    const disconnected = {
+      ...preset.state,
+      wires: preset.state.wires.filter((w) => w.id !== 'w5016_m1' && w.id !== 'w5016_m2'),
+    };
+    const solvedDisc = solveCircuit(
+      disconnected,
+      {
+        '2': { pin: '2', mode: 'OUTPUT', value: 0 },
+        '3': { pin: '3', mode: 'PWM', value: 200 },
+      },
+      true,
+    );
+    expect(solvedDisc.modules.motor_5016.signalConnected).toBe(false);
+    expect(solvedDisc.modules.motor_5016.motorSpeed).toBe(0);
+  });
+
+  it('initializes 5016B defaults, handles L9110S reverse PWM, auto-silences timed buzzer, and records sensor pins', () => {
+    const ws = new Blockly.Workspace();
+    const state = {
+      variables: [
+        { name: 'jx', id: 'v_jx' },
+        { name: 'jy', id: 'v_jy' },
+        { name: 'hl', id: 'v_hl' },
+        { name: 'sw', id: 'v_sw' },
+      ],
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'scratch_when_flag_clicked',
+            x: 0,
+            y: 0,
+            next: {
+              block: {
+                type: 'b5016_motor_run',
+                fields: { DIR: 'REV' },
+                inputs: { SPEED: { block: { type: 'op_number', fields: { NUM: 180 } } } },
+                next: {
+                  block: {
+                    type: 'b5016_buzzer_tone',
+                    inputs: {
+                      FREQ: { block: { type: 'op_number', fields: { NUM: 660 } } },
+                      DURATION: { block: { type: 'op_number', fields: { NUM: 100 } } },
+                    },
+                    next: {
+                      block: {
+                        type: 'control_wait_sec',
+                        inputs: { DURATION: { block: { type: 'op_number', fields: { NUM: 0.2 } } } },
+                        next: {
+                          block: {
+                            type: 'variables_set',
+                            fields: { VAR: { id: 'v_jx' } },
+                            inputs: {
+                              VALUE: {
+                                block: { type: 'b5016_joystick_axis', fields: { AXIS: 'X' } },
+                              },
+                            },
+                            next: {
+                              block: {
+                                type: 'variables_set',
+                                fields: { VAR: { id: 'v_jy' } },
+                                inputs: {
+                                  VALUE: {
+                                    block: { type: 'b5016_joystick_axis', fields: { AXIS: 'Y' } },
+                                  },
+                                },
+                                next: {
+                                  block: {
+                                    type: 'variables_set',
+                                    fields: { VAR: { id: 'v_hl' } },
+                                    inputs: { VALUE: { block: { type: 'b5016_hall_read' } } },
+                                    next: {
+                                      block: {
+                                        type: 'variables_set',
+                                        fields: { VAR: { id: 'v_sw' } },
+                                        inputs: {
+                                          VALUE: { block: { type: 'b5016_joystick_pressed' } },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+    Blockly.serialization.workspaces.load(state, ws);
+    const transpile = generateArduinoCode(ws);
+    const program = extractSimProgram(ws, transpile);
+    ws.dispose();
+
+    expect(program.usesBoard5016B).toBe(true);
+
+    const sim = new ArduinoSimulator(program, undefined, {
+      readJoystickX: () => 222,
+      readJoystickY: () => 777,
+      readHall: () => 888,
+      readJoystickPressed: () => true,
+    });
+
+    // Step 1: motor REV 180 (checks begin() defaults + L9110S polarity)
+    let snap = sim.step();
+    expect(snap.pins['7']?.mode).toBe('INPUT_PULLUP');
+    expect(snap.pins['8']?.value).toBe(1);
+    expect(snap.pins['2']?.value).toBe(1);
+    expect(snap.pins['3']?.mode).toBe('PWM');
+    expect(snap.pins['3']?.value).toBe(75);
+
+    // Step 2: buzzer tone 660Hz for 100ms
+    snap = sim.step();
+    expect(snap.board5016B.buzzerOn).toBe(true);
+    expect(snap.pins['8']?.value).toBe(0);
+
+    // Step 3: wait 0.2s (200ms) -> buzzer auto-silenced back to HIGH (1)
+    snap = sim.step();
+    expect(snap.board5016B.buzzerOn).toBe(false);
+    expect(snap.pins['8']?.value).toBe(1);
+
+    // Steps 4-7: sensor reads recorded into snapshot.pins
+    for (let i = 0; i < 4; i++) {
+      snap = sim.step();
+    }
+    expect(snap.pins.A0?.value).toBe(222);
+    expect(snap.pins.A1?.value).toBe(777);
+    expect(snap.pins.A6?.value).toBe(888);
+    expect(snap.pins['7']?.value).toBe(0);
+  });
+
+  it('does not trigger alarm on ultrasonic timeout (-1) in 5016B demo example', () => {
+    const sample = SAMPLE_PROJECTS.find((p) => p.id === 'board-5016b-demo')!;
+    const ws = new Blockly.Workspace();
+    Blockly.serialization.workspaces.load(sample.state, ws);
+    const transpile = generateArduinoCode(ws);
+    const program = extractSimProgram(ws, transpile);
+    ws.dispose();
+
+    const sim = new ArduinoSimulator(program, undefined, {
+      readUltrasonicCm: () => -1,
+      readTemperatureC: () => 25,
+      readHumidity: () => 50,
+      readLightLux: () => 300,
+    });
+
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 20; i++) {
+      snap = sim.step();
+    }
+    expect(snap.board5016B.motorSpeed).toBe(0);
+    expect(snap.board5016B.buzzerOn).toBe(false);
+  });
+
+  it('parses standalone view query parameter safely in tabSync', () => {
+    expect(getStandaloneViewFromLocation('?view=circuit')).toBe('circuit');
+    expect(getStandaloneViewFromLocation('?foo=1&view=waveform')).toBe('waveform');
+    expect(getStandaloneViewFromLocation('?view=editor')).toBeNull();
+    expect(getStandaloneViewFromLocation('')).toBeNull();
   });
 });

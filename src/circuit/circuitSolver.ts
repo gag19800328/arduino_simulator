@@ -2,6 +2,7 @@ import type { SimPinState } from '../simulator/arduinoSimulator';
 import {
   COMPONENT_SPECS,
   LED_COLOR_MAP,
+  type CircuitComponentType,
   type CircuitState,
   type LedColorName,
 } from './circuitTypes';
@@ -14,8 +15,22 @@ export interface SolvedLedState {
   overcurrent: boolean;
 }
 
+export interface SolvedModuleState {
+  id: string;
+  type: CircuitComponentType;
+  powered: boolean;
+  signalConnected: boolean;
+  active: boolean;
+  issue?: string;
+  motorSpeed?: number;
+  servoAngle?: number;
+  buzzerOn?: boolean;
+  connectedPins: Record<string, string | null>;
+}
+
 export type CircuitWarningCode =
   | 'POWER_SHORT'
+  | 'POWER_REVERSE'
   | 'OUTPUT_CONTENTION'
   | 'LED_NO_RESISTOR'
   | 'PIN_OVERCURRENT';
@@ -29,10 +44,11 @@ export interface CircuitWarning {
 
 export interface CircuitSolveResult {
   leds: Record<string, SolvedLedState>;
+  modules: Record<string, SolvedModuleState>;
   boardLedLit: boolean;
   boardLedBrightness: number;
   digitalInputs: Record<string, 0 | 1>; // solved digital voltage levels for Arduino pins
-  analogInputs: Record<string, number>; // solved 0..1023 analog levels for A0..A5
+  analogInputs: Record<string, number>; // solved 0..1023 analog levels for A0..A7
   netVoltages: Record<string, number>; // key: `${compId}:${pinId}` -> voltage
   warnings: CircuitWarning[];
 }
@@ -59,12 +75,23 @@ interface AnalogSensorSourceRef {
   label: string;
 }
 
+interface ModuleTopologyRef {
+  id: string;
+  type: CircuitComponentType;
+  pinNets: Record<string, string>;
+  hallValue?: number;
+  joyX?: number;
+  joyY?: number;
+  pressed?: boolean;
+}
+
 export interface CircuitTopology {
   nodeToNet: Map<string, string>;
   adj: Map<string, Array<{ to: string; r: number }>>;
   arduinoPins: ArduinoPinRef[];
   leds: LedTopologyRef[];
   analogSources: AnalogSensorSourceRef[];
+  modules: ModuleTopologyRef[];
   allNodeKeys: string[];
 }
 
@@ -80,6 +107,20 @@ interface VoltageSource {
 }
 
 const PIN_MAX_CURRENT_MA = 40;
+
+const BOARD_5016B_MODULE_TYPES = new Set<CircuitComponentType>([
+  'dc_motor',
+  'servo_sg90',
+  'ultrasonic_hcsr04',
+  'buzzer_low',
+  'led_strip8',
+  'led_matrix_8x8',
+  'oled_ssd1306',
+  'hall_sensor',
+  'light_bh1750',
+  'dht11',
+  'joystick',
+]);
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -172,7 +213,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
     nodeToNet.set(k, uf.find(k));
   }
 
-  // 3. Collect resistor edges between net roots
+  // 3. Collect resistor edges between net roots and module pin topology
   const adj = new Map<string, Array<{ to: string; r: number }>>();
   const addEdge = (a: string, b: string, r: number) => {
     if (a === b) return;
@@ -185,6 +226,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
   const arduinoPins: ArduinoPinRef[] = [];
   const leds: LedTopologyRef[] = [];
   const analogSources: AnalogSensorSourceRef[] = [];
+  const modules: ModuleTopologyRef[] = [];
 
   for (const comp of circuit.components) {
     const spec = COMPONENT_SPECS[comp.type];
@@ -223,38 +265,21 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
           cathodeNet,
         });
       }
-    } else if (comp.type === 'hall_sensor') {
-      const net = nodeToNet.get(nodeKey(comp.id, 'AO'));
-      if (net) {
-        const raw = Math.max(0, Math.min(1023, comp.hallValue ?? 512));
-        analogSources.push({
-          compId: comp.id,
-          net,
-          voltage: (raw / 1023) * 5,
-          label: '霍爾 AO',
-        });
+    } else if (BOARD_5016B_MODULE_TYPES.has(comp.type)) {
+      const pinNets: Record<string, string> = {};
+      for (const pin of spec.pins) {
+        const net = nodeToNet.get(nodeKey(comp.id, pin.id));
+        if (net) pinNets[pin.id] = net;
       }
-    } else if (comp.type === 'joystick') {
-      const xNet = nodeToNet.get(nodeKey(comp.id, 'VRX'));
-      if (xNet) {
-        const rawX = Math.max(0, Math.min(1023, comp.joyX ?? 512));
-        analogSources.push({
-          compId: comp.id,
-          net: xNet,
-          voltage: (rawX / 1023) * 5,
-          label: '搖桿 VRX',
-        });
-      }
-      const yNet = nodeToNet.get(nodeKey(comp.id, 'VRY'));
-      if (yNet) {
-        const rawY = Math.max(0, Math.min(1023, comp.joyY ?? 512));
-        analogSources.push({
-          compId: comp.id,
-          net: yNet,
-          voltage: (rawY / 1023) * 5,
-          label: '搖桿 VRY',
-        });
-      }
+      modules.push({
+        id: comp.id,
+        type: comp.type,
+        pinNets,
+        hallValue: comp.hallValue,
+        joyX: comp.joyX,
+        joyY: comp.joyY,
+        pressed: comp.pressed,
+      });
     }
   }
 
@@ -264,6 +289,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
     arduinoPins,
     leds,
     analogSources,
+    modules,
     allNodeKeys,
   };
   topologyCache.set(circuit, topology);
@@ -271,8 +297,8 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
 }
 
 /**
- * Solves voltages, LED DC/PWM currents, short-circuit/contention hazards,
- * and Arduino input pin readings from a precomputed CircuitTopology.
+ * Solves voltages, LED DC/PWM currents, 5016B module power/signal states,
+ * short-circuit/reverse-polarity/contention hazards, and Arduino input pin readings.
  */
 export function solveCircuitFromTopology(
   topology: CircuitTopology,
@@ -283,6 +309,7 @@ export function solveCircuitFromTopology(
   const netSources = new Map<string, VoltageSource[]>();
   const weakPullups = new Set<string>();
   const arduinoPinToNet = new Map<string, string>();
+  const netToArduinoPin = new Map<string, string>();
 
   const pushSource = (net: string, src: VoltageSource) => {
     const list = netSources.get(net);
@@ -333,6 +360,9 @@ export function solveCircuitFromTopology(
       });
     } else {
       arduinoPinToNet.set(ref.arduinoPin, ref.net);
+      if (!netToArduinoPin.has(ref.net)) {
+        netToArduinoPin.set(ref.net, ref.arduinoPin);
+      }
       const state = effectivePinState(ref.arduinoPin);
       if (simActive && state) {
         if (state.mode === 'OUTPUT') {
@@ -424,7 +454,7 @@ export function solveCircuitFromTopology(
     }
   }
 
-  // Steady-state nodal voltage relaxation for non-strong nets
+  // Pass 1: Steady-state nodal voltage relaxation for power rails & resistors (without sensor outputs)
   const voltage = new Map<string, number>();
   for (const [net, v] of strongVoltage.entries()) {
     voltage.set(net, v);
@@ -432,35 +462,315 @@ export function solveCircuitFromTopology(
   for (const net of weakPullups) {
     if (!voltage.has(net)) voltage.set(net, 5);
   }
-  // Weak analog sensor voltage outputs (only apply when not driven by a strong source / GND)
-  for (const src of topology.analogSources) {
-    if (!strongVoltage.has(src.net)) {
-      voltage.set(src.net, src.voltage);
+
+  const allResNets = new Set<string>([...topology.adj.keys(), ...weakPullups]);
+  const relaxResistors = (fixedNets: Set<string>) => {
+    for (let iter = 0; iter < 32; iter++) {
+      for (const net of allResNets) {
+        if (strongVoltage.has(net) || fixedNets.has(net)) continue;
+        let sumGV = 0;
+        let sumG = 0;
+        if (weakPullups.has(net)) {
+          const gPull = 1 / 30000;
+          sumGV += gPull * 5;
+          sumG += gPull;
+        }
+        for (const edge of topology.adj.get(net) ?? []) {
+          const neighborV = voltage.get(edge.to);
+          if (neighborV !== undefined) {
+            const g = 1 / edge.r;
+            sumGV += g * neighborV;
+            sumG += g;
+          }
+        }
+        if (sumG > 0) {
+          voltage.set(net, sumGV / sumG);
+        }
+      }
+    }
+  };
+
+  relaxResistors(new Set<string>());
+
+  // Evaluate power state for every 5016B module and detect reverse polarity
+  const modulePowerMap = new Map<string, { powered: boolean; reversed: boolean }>();
+  for (const mod of topology.modules) {
+    if (mod.type === 'dc_motor') {
+      modulePowerMap.set(mod.id, { powered: true, reversed: false });
+      continue;
+    }
+    const vVcc = mod.pinNets.VCC ? voltage.get(mod.pinNets.VCC) : undefined;
+    const vGnd = mod.pinNets.GND ? voltage.get(mod.pinNets.GND) : undefined;
+    if (vVcc !== undefined && vGnd !== undefined && vVcc <= 0.5 && vGnd >= 3.0) {
+      warnings.push({
+        severity: 'error',
+        code: 'POWER_REVERSE',
+        message: `元件（${mod.id}）電源極性反接（VCC 與 GND 接反）！`,
+        componentIds: [mod.id],
+      });
+      modulePowerMap.set(mod.id, { powered: false, reversed: true });
+    } else {
+      const powered = vVcc !== undefined && vVcc >= 3.0 && vGnd !== undefined && vGnd <= 0.5;
+      modulePowerMap.set(mod.id, { powered, reversed: false });
     }
   }
 
-  const allResNets = new Set<string>([...topology.adj.keys(), ...weakPullups]);
-  for (let iter = 0; iter < 32; iter++) {
-    for (const net of allResNets) {
-      if (strongVoltage.has(net)) continue;
-      let sumGV = 0;
-      let sumG = 0;
-      if (weakPullups.has(net)) {
-        const gPull = 1 / 30000;
-        sumGV += gPull * 5;
-        sumG += gPull;
+  // Pass 2: Apply weak analog/digital sensor outputs ONLY when the sensor module is powered
+  const sensorDrivenNets = new Set<string>();
+  for (const src of topology.analogSources) {
+    if (!strongVoltage.has(src.net)) {
+      voltage.set(src.net, src.voltage);
+      sensorDrivenNets.add(src.net);
+    }
+  }
+  for (const mod of topology.modules) {
+    const pwr = modulePowerMap.get(mod.id);
+    if (!pwr?.powered) continue;
+
+    if (mod.type === 'hall_sensor') {
+      const raw = Math.max(0, Math.min(1023, mod.hallValue ?? 512));
+      const aoNet = mod.pinNets.AO;
+      if (aoNet && !strongVoltage.has(aoNet)) {
+        voltage.set(aoNet, (raw / 1023) * 5);
+        sensorDrivenNets.add(aoNet);
       }
-      for (const edge of topology.adj.get(net) ?? []) {
-        const neighborV = voltage.get(edge.to);
-        if (neighborV !== undefined) {
-          const g = 1 / edge.r;
-          sumGV += g * neighborV;
-          sumG += g;
-        }
+      const doNet = mod.pinNets.DO;
+      if (doNet && !strongVoltage.has(doNet)) {
+        voltage.set(doNet, Math.abs(raw - 512) > 120 ? 0 : 5);
+        sensorDrivenNets.add(doNet);
       }
-      if (sumG > 0) {
-        voltage.set(net, sumGV / sumG);
+    } else if (mod.type === 'joystick') {
+      const vrxNet = mod.pinNets.VRX;
+      if (vrxNet && !strongVoltage.has(vrxNet)) {
+        const rawX = Math.max(0, Math.min(1023, mod.joyX ?? 512));
+        voltage.set(vrxNet, (rawX / 1023) * 5);
+        sensorDrivenNets.add(vrxNet);
       }
+      const vryNet = mod.pinNets.VRY;
+      if (vryNet && !strongVoltage.has(vryNet)) {
+        const rawY = Math.max(0, Math.min(1023, mod.joyY ?? 512));
+        voltage.set(vryNet, (rawY / 1023) * 5);
+        sensorDrivenNets.add(vryNet);
+      }
+    }
+  }
+  if (sensorDrivenNets.size > 0) {
+    relaxResistors(sensorDrivenNets);
+  }
+
+  // Solve electrical behavior for every 5016B module
+  const modules: Record<string, SolvedModuleState> = {};
+  const pinOn = (net: string | undefined): string | null => (net ? (netToArduinoPin.get(net) ?? null) : null);
+
+  for (const mod of topology.modules) {
+    const pwr = modulePowerMap.get(mod.id) ?? { powered: false, reversed: false };
+    const powered = pwr.powered;
+    const baseIssue = pwr.reversed
+      ? '電源極性反接（VCC 與 GND 接反）'
+      : !powered
+        ? '未接 5V 電源或 GND 接地'
+        : undefined;
+
+    switch (mod.type) {
+      case 'dc_motor': {
+        const inaPin = pinOn(mod.pinNets.INA);
+        const inbPin = pinOn(mod.pinNets.INB);
+        const vA = mod.pinNets.INA ? voltage.get(mod.pinNets.INA) : undefined;
+        const vB = mod.pinNets.INB ? voltage.get(mod.pinNets.INB) : undefined;
+        const signalConnected = Boolean(inaPin && inbPin) || (vA !== undefined && vB !== undefined);
+        const motorSpeed =
+          simActive && vA !== undefined && vB !== undefined
+            ? Math.round(Math.max(-255, Math.min(255, ((vB - vA) / 5) * 255)))
+            : 0;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered: true,
+          signalConnected,
+          active: signalConnected,
+          motorSpeed,
+          connectedPins: { INA: inaPin, INB: inbPin },
+          issue: signalConnected ? undefined : '請將 INA 接至 D2、INB 接至 D3',
+        };
+        break;
+      }
+
+      case 'servo_sg90': {
+        const sigPin = pinOn(mod.pinNets.SIG);
+        const signalConnected = sigPin !== null;
+        const servoState = sigPin ? effectivePinState(sigPin) : undefined;
+        const servoAngle =
+          simActive && powered && servoState?.mode === 'SERVO'
+            ? Math.max(0, Math.min(180, Math.round(servoState.value)))
+            : 90;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          servoAngle,
+          connectedPins: { SIG: sigPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 SIG 接至訊號腳（建議 D6）'),
+        };
+        break;
+      }
+
+      case 'buzzer_low': {
+        const ioPin = pinOn(mod.pinNets.IO);
+        const vIo = mod.pinNets.IO ? voltage.get(mod.pinNets.IO) : undefined;
+        const signalConnected = ioPin !== null || vIo !== undefined;
+        const buzzerOn = powered && vIo !== undefined && vIo <= 0.8;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          buzzerOn,
+          connectedPins: { IO: ioPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 I/O 接至控制腳（建議 D8）'),
+        };
+        break;
+      }
+
+      case 'led_strip8': {
+        const dinPin = pinOn(mod.pinNets.DIN);
+        const signalConnected = dinPin === '4';
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { DIN: dinPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 DIN 接至 D4'),
+        };
+        break;
+      }
+
+      case 'led_matrix_8x8': {
+        const dinPin = pinOn(mod.pinNets.DIN);
+        const csPin = pinOn(mod.pinNets.CS);
+        const clkPin = pinOn(mod.pinNets.CLK);
+        const signalConnected = dinPin === '12' && csPin === '10' && clkPin === '11';
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { DIN: dinPin, CS: csPin, CLK: clkPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 DIN→D12、CS→D10、CLK→D11'),
+        };
+        break;
+      }
+
+      case 'oled_ssd1306': {
+        const sdaPin = pinOn(mod.pinNets.SDA);
+        const sclPin = pinOn(mod.pinNets.SCL);
+        const signalConnected = sdaPin === 'A4' && sclPin === 'A5';
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { SDA: sdaPin, SCL: sclPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 SDA→A4、SCL→A5'),
+        };
+        break;
+      }
+
+      case 'ultrasonic_hcsr04': {
+        const trigPin = pinOn(mod.pinNets.TRIG);
+        const echoPin = pinOn(mod.pinNets.ECHO);
+        const signalConnected = trigPin !== null && echoPin !== null;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { TRIG: trigPin, ECHO: echoPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 TRIG→A2、ECHO→A3'),
+        };
+        break;
+      }
+
+      case 'dht11': {
+        const dataPin = pinOn(mod.pinNets.DATA);
+        const signalConnected = dataPin === '5';
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { DATA: dataPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 DATA 接至 D5'),
+        };
+        break;
+      }
+
+      case 'light_bh1750': {
+        const sdaPin = pinOn(mod.pinNets.SDA);
+        const sclPin = pinOn(mod.pinNets.SCL);
+        const signalConnected = sdaPin === 'A4' && sclPin === 'A5';
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { SDA: sdaPin, SCL: sclPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 SDA→A4、SCL→A5'),
+        };
+        break;
+      }
+
+      case 'hall_sensor': {
+        const aoPin = pinOn(mod.pinNets.AO);
+        const doPin = pinOn(mod.pinNets.DO);
+        const signalConnected = aoPin !== null || doPin !== null;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active: powered && signalConnected,
+          connectedPins: { AO: aoPin, DO: doPin },
+          issue: baseIssue ?? (signalConnected ? undefined : '請將 AO 接至類比腳（建議 A6）'),
+        };
+        break;
+      }
+
+      case 'joystick': {
+        const vrxPin = pinOn(mod.pinNets.VRX);
+        const vryPin = pinOn(mod.pinNets.VRY);
+        const swPin = pinOn(mod.pinNets.SW);
+        const signalConnected = vrxPin !== null || vryPin !== null || swPin !== null;
+        const active = powered && vrxPin !== null && vryPin !== null && swPin !== null;
+        modules[mod.id] = {
+          id: mod.id,
+          type: mod.type,
+          powered,
+          signalConnected,
+          active,
+          connectedPins: { VRX: vrxPin, VRY: vryPin, SW: swPin },
+          issue:
+            baseIssue ??
+            (active
+              ? undefined
+              : signalConnected
+                ? '部分訊號腳未接（需 VRX→A0、VRY→A1、SW→D7）'
+                : '請將 VRX→A0、VRY→A1、SW→D7'),
+        };
+        break;
+      }
+
+      default:
+        break;
     }
   }
 
@@ -622,6 +932,7 @@ export function solveCircuitFromTopology(
 
   return {
     leds,
+    modules,
     boardLedLit: boardLedBrightness > 0.02,
     boardLedBrightness,
     digitalInputs,
