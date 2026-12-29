@@ -1,5 +1,4 @@
 node_modules
-dist
 dist-ssr
 *.local
 .DS_Store
@@ -11,3 +10,7 @@ dist-ssr
 # Arduino CLI 執行檔與核心資料（由 scripts/setup-arduino-cli.ps1 自動下載）
 tools/arduino-cli/*
 !tools/arduino-cli/README.md
+
+# 免安裝版 Node.js 執行檔（由 scripts/setup-portable-node.ps1 自動下載）
+tools/node/*
+!tools/node/README.md
