@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Download,
   Eye,
   Lightbulb,
   Loader2,
@@ -60,6 +61,7 @@ async function copyTextToClipboard(text: string): Promise<void> {
 interface OutputDockProps {
   run: BuildRun | null;
   onClearBuild: () => void;
+  onDownloadHex?: () => void;
   serial: SerialMonitorState;
   simulator: SimulatorState;
   usedPins: PinUsage[];
@@ -67,12 +69,14 @@ interface OutputDockProps {
   usesBoard5016B?: boolean;
   selectedPort: string;
   selectedBoardLabel: string;
-  cliAvailable: boolean;
+  serialAvailable: boolean;
+  activeBackend: 'cli' | 'wasm';
 }
 
 export const OutputDock: React.FC<OutputDockProps> = ({
   run,
   onClearBuild,
+  onDownloadHex,
   serial,
   simulator,
   usedPins,
@@ -80,7 +84,8 @@ export const OutputDock: React.FC<OutputDockProps> = ({
   usesBoard5016B = false,
   selectedPort,
   selectedBoardLabel,
-  cliAvailable,
+  serialAvailable,
+  activeBackend,
 }) => {
   const [activeTab, setActiveTab] = useState<DockTab>('watch');
   const [collapsed, setCollapsed] = useState<boolean>(false);
@@ -365,15 +370,29 @@ export const OutputDock: React.FC<OutputDockProps> = ({
           )}
 
           {activeTab === 'output' && run && !run.running && (
-            <button
-              type="button"
-              className="dock-icon-btn"
-              onClick={onClearBuild}
-              title="清除輸出"
-              aria-label="清除輸出"
-            >
-              <Trash2 size={14} />
-            </button>
+            <>
+              {run.result?.hex && onDownloadHex && (
+                <button
+                  type="button"
+                  className="dock-hex-btn"
+                  onClick={onDownloadHex}
+                  title="下載編譯完成的 Intel HEX 韌體檔（.hex）"
+                  aria-label="下載 .hex"
+                >
+                  <Download size={12} />
+                  下載 .hex
+                </button>
+              )}
+              <button
+                type="button"
+                className="dock-icon-btn"
+                onClick={onClearBuild}
+                title="清除輸出"
+                aria-label="清除輸出"
+              >
+                <Trash2 size={14} />
+              </button>
+            </>
           )}
 
           <button
@@ -388,7 +407,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
         </div>
       </div>
 
-      {/* Tab 1: Arduino CLI 輸出 */}
+      {/* Tab 1: 編譯與上傳輸出（WASM / Arduino CLI） */}
       {!collapsed && activeTab === 'output' && (
         <div className="dock-panel output-tab-panel" role="tabpanel" aria-live="polite">
           <div className={`output-status-line ${buildTone}`}>
@@ -397,11 +416,12 @@ export const OutputDock: React.FC<OutputDockProps> = ({
           </div>
           <pre ref={outputBodyRef} className="build-console-body">
             {!run
-              ? '點擊上方「驗證」或「上傳」按鈕，即可在此檢視 Arduino CLI 編譯與上傳結果。'
+              ? '點擊上方「驗證」或「上傳」按鈕，即可在此檢視瀏覽器 WASM avr-gcc 或本機 Arduino CLI 的編譯與上傳結果。'
               : run.running
-                ? run.action === 'upload'
-                  ? '正在編譯並上傳到開發板，請勿拔除 USB 連接線…'
-                  : '正在使用 Arduino CLI 編譯程式碼…'
+                ? run.progressText ||
+                  (run.action === 'upload'
+                    ? '正在編譯並上傳到開發板，請勿拔除 USB 連接線…'
+                    : '正在編譯程式碼…')
                 : run.result?.output}
           </pre>
         </div>
@@ -415,13 +435,22 @@ export const OutputDock: React.FC<OutputDockProps> = ({
               type="button"
               className="serial-btn connect"
               onClick={() => void serial.connect()}
-              disabled={!cliAvailable || !selectedPort || serial.status.connected || serial.connecting}
+              disabled={
+                !serialAvailable ||
+                (activeBackend === 'cli' && !selectedPort) ||
+                serial.status.connected ||
+                serial.connecting
+              }
               title={
-                !cliAvailable
-                  ? '需要單機版環境才可使用序列埠'
-                  : !selectedPort
-                    ? '請先在上方選擇 COM Port'
-                    : `連接 ${selectedPort}（${serial.baudRate} 鮑率）`
+                !serialAvailable
+                  ? activeBackend === 'wasm'
+                    ? '請使用 Chrome 或 Edge 瀏覽器以支援 Web Serial'
+                    : '需要單機版或支援 Web Serial 的瀏覽器才可使用序列埠'
+                  : activeBackend === 'wasm' && !selectedPort
+                    ? `點擊後選擇 USB 序列埠並連接（${serial.baudRate} 鮑率）`
+                    : !selectedPort
+                      ? '請先在上方選擇 COM Port'
+                      : `連接 ${selectedPort}（${serial.baudRate} 鮑率）`
               }
             >
               {serial.connecting && !serial.status.connected ? (
@@ -458,7 +487,9 @@ export const OutputDock: React.FC<OutputDockProps> = ({
               placeholder={
                 serial.status.connected
                   ? `訊息（按 Enter 鍵將訊息發送到 ${activePortLabel} 上的 ${selectedBoardLabel}）`
-                  : `請先點擊「連接」開啟 ${activePortLabel}`
+                  : activeBackend === 'wasm' && !selectedPort
+                    ? '請先點擊「連接」選擇 USB 序列埠裝置'
+                    : `請先點擊「連接」開啟 ${activePortLabel}`
               }
               aria-label="傳送序列埠訊息"
             />

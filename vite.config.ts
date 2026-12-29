@@ -32,6 +32,9 @@ function arduinoCliApi(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), arduinoCliApi()],
+  worker: {
+    format: 'es',
+  },
   resolve: {
     preserveSymlinks: true,
   },

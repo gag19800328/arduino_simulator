@@ -9,6 +9,10 @@ import {
   type SerialStatus,
 } from '../services/arduinoCli';
 import {
+  formatWebSerialPortLabel,
+  type WebSerialPort,
+} from '../services/webSerial/webSerialTypes';
+import {
   appendSerialChunk,
   formatAllSerialLines,
   type SerialLine,
@@ -18,6 +22,12 @@ const STORAGE_BAUD = 'arduino_scratch_serial_baud_v1';
 const STORAGE_LINE_ENDING = 'arduino_scratch_serial_eol_v1';
 const STORAGE_AUTOSCROLL = 'arduino_scratch_serial_autoscroll_v1';
 const STORAGE_TIMESTAMP = 'arduino_scratch_serial_timestamp_v1';
+
+export interface UseSerialMonitorOptions {
+  backend: 'cli' | 'wasm';
+  webSerialPort: WebSerialPort | null;
+  onRequestWebSerialPort?: () => Promise<WebSerialPort | null>;
+}
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -47,7 +57,15 @@ function readLineEnding(): SerialLineEnding {
   return 'nl';
 }
 
-export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
+export function useSerialMonitor(
+  selectedPort: string,
+  cliAvailable: boolean,
+  options?: UseSerialMonitorOptions,
+) {
+  const backend = options?.backend ?? 'cli';
+  const webSerialPort = options?.webSerialPort ?? null;
+  const onRequestWebSerialPort = options?.onRequestWebSerialPort;
+
   const [baudRate, setBaudRateState] = useState<number>(() => readNum(STORAGE_BAUD, 9600));
   const [lineEnding, setLineEndingState] = useState<SerialLineEnding>(readLineEnding);
   const [autoScroll, setAutoScrollState] = useState<boolean>(() => readBool(STORAGE_AUTOSCROLL, true));
@@ -61,10 +79,131 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<SerialLine[]>([]);
-  const nextIdRef = useRef(1);
 
+  const nextIdRef = useRef(1);
+  const activeWebPortRef = useRef<WebSerialPort | null>(null);
+  const activeWebReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const activeWebWriterRef = useRef<WritableStreamDefaultWriter<Uint8Array> | null>(null);
+  const webReadLoopPromiseRef = useRef<Promise<void> | null>(null);
+  const webClosingRef = useRef(false);
+  const encoderRef = useRef(new TextEncoder());
+
+  const closeWebSerialSession = useCallback(async (reason = '已斷開 Web Serial 連線') => {
+    const port = activeWebPortRef.current;
+    if (!port && !activeWebReaderRef.current && !activeWebWriterRef.current) {
+      return false;
+    }
+
+    webClosingRef.current = true;
+    const reader = activeWebReaderRef.current;
+    activeWebReaderRef.current = null;
+    if (reader) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+      if (webReadLoopPromiseRef.current) {
+        try {
+          await webReadLoopPromiseRef.current;
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
+    webReadLoopPromiseRef.current = null;
+
+    const writer = activeWebWriterRef.current;
+    activeWebWriterRef.current = null;
+    if (writer) {
+      try {
+        writer.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
+
+    activeWebPortRef.current = null;
+    if (port) {
+      try {
+        await port.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+
+    setStatus((prev) => ({
+      connected: false,
+      port: '',
+      baudRate: prev.baudRate,
+      message: reason,
+    }));
+    webClosingRef.current = false;
+    return true;
+  }, []);
+
+  const openWebSerialSession = useCallback(
+    async (port: WebSerialPort, targetBaud: number) => {
+      await closeWebSerialSession('重新連線前已斷開舊連線');
+      webClosingRef.current = false;
+
+      await port.open({ baudRate: targetBaud });
+      activeWebPortRef.current = port;
+      activeWebWriterRef.current = port.writable ? port.writable.getWriter() : null;
+      const label = formatWebSerialPortLabel(port, 0);
+
+      setStatus({
+        connected: true,
+        port: label,
+        baudRate: targetBaud,
+        message: `已透過 Web Serial 連接 ${label}（${targetBaud} 鮑率）`,
+      });
+
+      if (port.readable) {
+        const reader = port.readable.getReader();
+        activeWebReaderRef.current = reader;
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+
+        webReadLoopPromiseRef.current = (async () => {
+          try {
+            while (!webClosingRef.current) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value && value.length > 0) {
+                const text = decoder.decode(value, { stream: true });
+                if (text) {
+                  setLines((prev) => appendSerialChunk(prev, text, Date.now(), nextIdRef));
+                }
+              }
+            }
+            const flushed = decoder.decode();
+            if (flushed) {
+              setLines((prev) => appendSerialChunk(prev, flushed, Date.now(), nextIdRef));
+            }
+          } catch (err) {
+            if (!webClosingRef.current) {
+              const msg = err instanceof Error ? err.message : String(err);
+              setError(`Web Serial 讀取錯誤：${msg}`);
+            }
+          } finally {
+            if (!webClosingRef.current && activeWebPortRef.current === port) {
+              void closeWebSerialSession('USB 序列埠已中斷連線');
+            }
+          }
+        })();
+      }
+    },
+    [closeWebSerialSession],
+  );
+
+  // Subscribe to SSE stream only in local CLI mode
   useEffect(() => {
-    if (!cliAvailable) return;
+    if (backend !== 'cli' || !cliAvailable) return;
     const unsubscribe = subscribeSerialStream({
       onStatus: (nextStatus) => {
         setStatus(nextStatus);
@@ -77,7 +216,23 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
       },
     });
     return unsubscribe;
-  }, [cliAvailable]);
+  }, [backend, cliAvailable]);
+
+  // Clean up Web Serial session when switching back to CLI mode
+  useEffect(() => {
+    if (backend === 'cli' && activeWebPortRef.current) {
+      void closeWebSerialSession('已切換至本機 CLI 模式，Web Serial 已斷開');
+    }
+  }, [backend, closeWebSerialSession]);
+
+  // Clean up Web Serial session on unmount
+  useEffect(() => {
+    return () => {
+      if (activeWebPortRef.current) {
+        void closeWebSerialSession();
+      }
+    };
+  }, [closeWebSerialSession]);
 
   const setBaudRate = useCallback(
     async (nextBaud: number) => {
@@ -87,6 +242,23 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
       } catch {
         // ignore
       }
+
+      if (backend === 'wasm') {
+        const activePort = activeWebPortRef.current;
+        if (activePort && status.connected) {
+          setConnecting(true);
+          setError(null);
+          try {
+            await openWebSerialSession(activePort, nextBaud);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+          } finally {
+            setConnecting(false);
+          }
+        }
+        return;
+      }
+
       // 若目前已連接，切換鮑率時自動以新鮑率重連
       if (status.connected && (status.port || selectedPort)) {
         setConnecting(true);
@@ -101,7 +273,7 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
         }
       }
     },
-    [selectedPort, status.connected, status.port],
+    [backend, openWebSerialSession, selectedPort, status.connected, status.port],
   );
 
   const setLineEnding = useCallback((eol: SerialLineEnding) => {
@@ -138,6 +310,25 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
   }, []);
 
   const connect = useCallback(async () => {
+    if (backend === 'wasm') {
+      // Call requestPort before any other await to preserve user gesture activation.
+      const port = webSerialPort ?? (onRequestWebSerialPort ? await onRequestWebSerialPort() : null);
+      if (!port) {
+        return;
+      }
+      setConnecting(true);
+      setError(null);
+      try {
+        await openWebSerialSession(port, baudRate);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(`無法連接 Web Serial：${msg}`);
+      } finally {
+        setConnecting(false);
+      }
+      return;
+    }
+
     if (!selectedPort) {
       setError('請先在上方選擇要連接的 COM Port。');
       return;
@@ -154,25 +345,48 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
     } finally {
       setConnecting(false);
     }
-  }, [baudRate, selectedPort]);
+  }, [backend, baudRate, onRequestWebSerialPort, openWebSerialSession, selectedPort, webSerialPort]);
 
   const disconnect = useCallback(async () => {
     setConnecting(true);
     setError(null);
     try {
-      await disconnectSerialPort();
+      if (backend === 'wasm') {
+        await closeWebSerialSession('已斷開 Web Serial 連線');
+      } else {
+        await disconnectSerialPort();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setConnecting(false);
     }
-  }, []);
+  }, [backend, closeWebSerialSession]);
+
+  const ensureDisconnectedForUpload = useCallback(async (): Promise<boolean> => {
+    if (!activeWebPortRef.current) return false;
+    return closeWebSerialSession('上傳前已自動斷開 Web Serial 連線');
+  }, [closeWebSerialSession]);
 
   const send = useCallback(
     async (text: string) => {
       if (!status.connected) return false;
       const suffix = SERIAL_LINE_ENDINGS.find((e) => e.id === lineEnding)?.suffix ?? '';
       setError(null);
+      if (backend === 'wasm') {
+        const writer = activeWebWriterRef.current;
+        if (!writer) {
+          setError('Web Serial 無法寫入（writable stream 不存在）');
+          return false;
+        }
+        try {
+          await writer.write(encoderRef.current.encode(text + suffix));
+          return true;
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+          return false;
+        }
+      }
       try {
         const res = await sendSerialData(text + suffix);
         if (!res.ok) {
@@ -185,7 +399,7 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
         return false;
       }
     },
-    [lineEnding, status.connected],
+    [backend, lineEnding, status.connected],
   );
 
   const clear = useCallback(() => {
@@ -213,6 +427,7 @@ export function useSerialMonitor(selectedPort: string, cliAvailable: boolean) {
     lines,
     connect,
     disconnect,
+    ensureDisconnectedForUpload,
     send,
     clear,
     getCopyText,

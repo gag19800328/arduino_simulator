@@ -47,6 +47,9 @@ const MIME_TYPES = {
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
   '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
+  '.gz': 'application/gzip',
+  '.tar': 'application/x-tar',
 };
 
 function serveStatic(req, res) {

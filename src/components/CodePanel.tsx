@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { TranspileResult } from '../generator/arduinoGenerator';
 import { ARDUINO_BOARDS } from '../services/arduinoCli';
+import { formatWebSerialPortLabel } from '../services/webSerial/webSerialTypes';
 import { useArduinoBuild } from '../hooks/useArduinoBuild';
 import { useSerialMonitor } from '../hooks/useSerialMonitor';
 import type { useArduinoSimulator } from '../hooks/useArduinoSimulator';
@@ -45,12 +46,29 @@ export const CodePanel: React.FC<CodePanelProps> = ({
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState(13);
   const activeLineRowRef = useRef<HTMLTableRowElement | null>(null);
+  const releaseSerialRef = useRef<(() => Promise<boolean>) | null>(null);
 
-  const build = useArduinoBuild(transpileResult.code);
-  const cliAvailable = !!build.status?.available;
-  const serial = useSerialMonitor(build.port, cliAvailable);
+  const build = useArduinoBuild(transpileResult.code, {
+    beforeWebSerialUpload: () =>
+      releaseSerialRef.current ? releaseSerialRef.current() : Promise.resolve(false),
+  });
+  const serialAvailable =
+    build.cliReady || (build.activeBackend === 'wasm' && build.webSerialSupported);
+  const serial = useSerialMonitor(build.port, build.cliReady, {
+    backend: build.activeBackend,
+    webSerialPort: build.selectedWebPort,
+    onRequestWebSerialPort: build.requestWebSerialPort,
+  });
+  releaseSerialRef.current = serial.ensureDisconnectedForUpload;
+
   const selectedBoardLabel =
     ARDUINO_BOARDS.find((b) => b.fqbn === build.fqbn)?.label ?? 'Arduino';
+  const selectedPortLabel =
+    build.activeBackend === 'wasm'
+      ? build.selectedWebPort
+        ? formatWebSerialPortLabel(build.selectedWebPort, build.selectedWebPortIndex)
+        : ''
+      : build.port;
 
   const activeLineSet = useMemo(
     () => new Set(simulator.snapshot.activeLines),
@@ -102,9 +120,23 @@ export const CodePanel: React.FC<CodePanelProps> = ({
     }
   };
 
-  const safeFilename =
-    (projectName.trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, '_') || 'arduino_sketch') +
-    '.ino';
+  const safeBaseName =
+    projectName.trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, '_') || 'arduino_sketch';
+  const safeFilename = `${safeBaseName}.ino`;
+
+  const handleDownloadHex = () => {
+    const hex = build.run?.result?.hex;
+    if (!hex) return;
+    const blob = new Blob([hex], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeBaseName}.hex`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const { stats, diagnostics } = transpileResult;
   const simPhase = simulator.snapshot.phase;
@@ -159,7 +191,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         </div>
       </div>
 
-      {/* 實體開發板：Arduino CLI 驗證 / 上傳 */}
+      {/* 實體開發板：瀏覽器 WASM avr-gcc / 本機 Arduino CLI 驗證與上傳 */}
       <ArduinoBuildBar build={build} />
 
       {/* 純模擬器：C 端執行 / 單步執行 / 停止（與 Scratch 端完全同步高亮） */}
@@ -307,14 +339,16 @@ export const CodePanel: React.FC<CodePanelProps> = ({
       <OutputDock
         run={build.run}
         onClearBuild={build.clearRun}
+        onDownloadHex={handleDownloadHex}
         serial={serial}
         simulator={simulator}
         usedPins={stats.usedPins}
         usesUltrasonic={stats.usesUltrasonic}
         usesBoard5016B={stats.usesBoard5016B}
-        selectedPort={build.port}
+        selectedPort={selectedPortLabel}
         selectedBoardLabel={selectedBoardLabel}
-        cliAvailable={cliAvailable}
+        serialAvailable={serialAvailable}
+        activeBackend={build.activeBackend}
       />
     </section>
   );

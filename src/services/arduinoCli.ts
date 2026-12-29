@@ -68,6 +68,8 @@ export interface ArduinoJobResult {
   errors: ArduinoCompileError[];
   sizeSummary?: string;
   durationMs: number;
+  hex?: string;
+  backend?: 'cli' | 'wasm';
 }
 
 const API_BASE = './api/arduino';
