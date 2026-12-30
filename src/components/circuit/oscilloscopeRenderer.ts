@@ -14,8 +14,30 @@ export const DSO_PAD_RIGHT = 32;
 export const DSO_PAD_TOP = 24;
 export const DSO_PAD_BOTTOM = 24;
 
-export const DSO_CH1_COLOR = '#facc15';
-export const DSO_CH2_COLOR = '#38bdf8';
+// CH1 yellow and CH2 cyan follow benchtop convention; further channels stay clear of the
+// orange trigger and pink/green cursor colors.
+export const DSO_CHANNEL_COLORS = [
+  '#facc15',
+  '#38bdf8',
+  '#e879f9',
+  '#60a5fa',
+  '#4ade80',
+  '#f87171',
+  '#a78bfa',
+  '#e2e8f0',
+] as const;
+export const DSO_CH1_COLOR = DSO_CHANNEL_COLORS[0];
+
+export function dsoChannelColor(index: number): string {
+  return DSO_CHANNEL_COLORS[index % DSO_CHANNEL_COLORS.length];
+}
+
+function dimColor(hex: string, alpha: number): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 export const DSO_TRIG_COLOR = '#fb923c';
 export const DSO_CURSOR_COLOR_1 = '#f472b6';
 export const DSO_CURSOR_COLOR_2 = '#a3e635';
@@ -74,8 +96,7 @@ export interface RenderDsoOptions {
   height: number;
   frame: ScopeFrame;
   settings: ScopeSettings;
-  ch1Connected: boolean;
-  ch2Connected: boolean;
+  connected: boolean[];
 }
 
 function drawTrace(
@@ -116,8 +137,7 @@ export function renderOscilloscopeCanvas({
   height: H,
   frame,
   settings,
-  ch1Connected,
-  ch2Connected,
+  connected,
 }: RenderDsoOptions): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -185,7 +205,7 @@ export function renderOscilloscopeCanvas({
   ctx.stroke();
 
   // Trigger level guide line
-  const trigCh = settings[settings.triggerSource];
+  const trigCh = settings.channels[settings.triggerSource] ?? settings.channels[0];
   const trigY = voltageToDsoY(
     settings.triggerLevelV,
     trigCh.voltsPerDiv,
@@ -201,26 +221,19 @@ export function renderOscilloscopeCanvas({
   ctx.setLineDash([]);
 
   // Traces
-  if (settings.ch1.enabled) {
+  settings.channels.forEach((cfg, i) => {
+    const samples = frame.channels[i];
+    if (!cfg.enabled || !samples) return;
+    const color = dsoChannelColor(i);
     drawTrace(
       ctx,
-      frame.ch1,
-      settings.ch1.voltsPerDiv,
-      settings.ch1.offsetDiv,
-      ch1Connected ? DSO_CH1_COLOR : 'rgba(250, 204, 21, 0.35)',
+      samples,
+      cfg.voltsPerDiv,
+      cfg.offsetDiv,
+      connected[i] ? color : dimColor(color, 0.35),
       layout,
     );
-  }
-  if (settings.ch2.enabled) {
-    drawTrace(
-      ctx,
-      frame.ch2,
-      settings.ch2.voltsPerDiv,
-      settings.ch2.offsetDiv,
-      ch2Connected ? DSO_CH2_COLOR : 'rgba(56, 189, 248, 0.35)',
-      layout,
-    );
-  }
+  });
 
   // Interactive Cursors
   if (settings.cursorMode === 'time') {
@@ -283,10 +296,10 @@ export function renderOscilloscopeCanvas({
     ctx.fillStyle = DSO_CURSOR_COLOR_2;
     ctx.fillText('Y2', layout.padLeft + 4, Math.max(layout.padTop + 10, y2 - 3));
 
-    const cCh = settings[settings.cursorChannel];
+    const cCh = settings.channels[settings.cursorChannel] ?? settings.channels[0];
     const v1 = dsoYToVoltage(y1, cCh.voltsPerDiv, cCh.offsetDiv, layout);
     const v2 = dsoYToVoltage(y2, cCh.voltsPerDiv, cCh.offsetDiv, layout);
-    const badge = `${settings.cursorChannel.toUpperCase()} ΔV=${formatVoltage(Math.abs(v2 - v1))}`;
+    const badge = `CH${settings.cursorChannel + 1} ΔV=${formatVoltage(Math.abs(v2 - v1))}`;
     ctx.font = 'bold 10px Consolas, monospace';
     const bw = ctx.measureText(badge).width + 12;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
@@ -297,7 +310,7 @@ export function renderOscilloscopeCanvas({
     ctx.fillText(badge, layout.padLeft + 12, layout.padTop + 18);
   }
 
-  // Left bezel channel baseline markers (1▶, 2▶)
+  // Left bezel channel baseline markers (1▶, 2▶, …)
   const drawLeftMarker = (label: string, offsetDiv: number, color: string) => {
     const my = Math.max(
       layout.padTop,
@@ -317,8 +330,9 @@ export function renderOscilloscopeCanvas({
     ctx.textAlign = 'center';
     ctx.fillText(label, layout.padLeft - 19, my + 3);
   };
-  if (settings.ch1.enabled) drawLeftMarker('1', settings.ch1.offsetDiv, DSO_CH1_COLOR);
-  if (settings.ch2.enabled) drawLeftMarker('2', settings.ch2.offsetDiv, DSO_CH2_COLOR);
+  settings.channels.forEach((cfg, i) => {
+    if (cfg.enabled) drawLeftMarker(String(i + 1), cfg.offsetDiv, dsoChannelColor(i));
+  });
 
   // Right bezel trigger marker (◀T)
   const clampedTrigY = Math.max(layout.padTop, Math.min(layout.padTop + layout.plotH, trigY));
@@ -381,28 +395,32 @@ export function renderOscilloscopeCanvas({
   ctx.fillStyle = DSO_TRIG_COLOR;
   const slopeGlyph = settings.triggerSlope === 'rising' ? '↑' : '↓';
   ctx.fillText(
-    `TRIG ${settings.triggerSource.toUpperCase()} ${slopeGlyph} ${formatVoltage(settings.triggerLevelV)} (${settings.triggerMode.toUpperCase()})`,
+    `TRIG CH${settings.triggerSource + 1} ${slopeGlyph} ${formatVoltage(settings.triggerLevelV)} (${settings.triggerMode.toUpperCase()})`,
     layout.padLeft + layout.plotW,
     14.5,
   );
 
-  // Bottom bezel channel readout bar
+  // Bottom bezel channel readout bar: one evenly spaced slot per channel
   const bottomY = H - 7;
-  ctx.font = 'bold 10px Consolas, monospace';
+  const count = settings.channels.length;
+  const showHint = count <= 2;
+  const readoutW = showHint ? 370 : layout.plotW;
+  const slotW = readoutW / Math.max(1, count);
+  const compact = slotW < 150;
+  ctx.font = `bold ${compact ? 9 : 10}px Consolas, monospace`;
   ctx.textAlign = 'left';
-  ctx.fillStyle = settings.ch1.enabled ? DSO_CH1_COLOR : '#475569';
-  ctx.fillText(
-    `CH1 ${settings.ch1.voltsPerDiv}V/ ${settings.ch1.coupling}${settings.ch1.probeAttn === 10 ? ' 10X' : ''}${ch1Connected ? '' : ' [未接]'}`,
-    layout.padLeft,
-    bottomY,
-  );
-  ctx.fillStyle = settings.ch2.enabled ? DSO_CH2_COLOR : '#475569';
-  ctx.fillText(
-    `CH2 ${settings.ch2.voltsPerDiv}V/ ${settings.ch2.coupling}${settings.ch2.probeAttn === 10 ? ' 10X' : ''}${ch2Connected ? '' : ' [未接]'}`,
-    layout.padLeft + 185,
-    bottomY,
-  );
-  ctx.fillStyle = '#64748b';
-  ctx.textAlign = 'right';
-  ctx.fillText('滾輪調整 Time/div · 拖曳游標或橘色 T 箭頭', layout.padLeft + layout.plotW, bottomY);
+  settings.channels.forEach((cfg, i) => {
+    ctx.fillStyle = cfg.enabled ? dsoChannelColor(i) : '#475569';
+    const probe = cfg.probeAttn === 10 ? ' 10X' : '';
+    const unlinked = connected[i] ? '' : compact ? '·未接' : ' [未接]';
+    const text = compact
+      ? `${i + 1}:${cfg.voltsPerDiv}V ${cfg.coupling}${probe}${unlinked}`
+      : `CH${i + 1} ${cfg.voltsPerDiv}V/ ${cfg.coupling}${probe}${unlinked}`;
+    ctx.fillText(text, layout.padLeft + i * slotW, bottomY, slotW - 6);
+  });
+  if (showHint) {
+    ctx.fillStyle = '#64748b';
+    ctx.textAlign = 'right';
+    ctx.fillText('滾輪調整 Time/div · 拖曳游標或橘色 T 箭頭', layout.padLeft + layout.plotW, bottomY);
+  }
 }

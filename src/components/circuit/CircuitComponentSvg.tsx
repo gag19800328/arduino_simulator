@@ -1,8 +1,10 @@
 import React from 'react';
-import type { CircuitSolveResult } from '../../circuit/circuitSolver';
+import type { CircuitSolveResult, NetSignalInfo } from '../../circuit/circuitSolver';
 import {
-  COMPONENT_SPECS,
   LED_COLOR_MAP,
+  getComponentSpec,
+  getScopeChannelCount,
+  scopeChannelPinId,
   formatResistance,
   getResistorBandColors,
   type CircuitComponent,
@@ -10,6 +12,7 @@ import {
 } from '../../circuit/circuitTypes';
 import type { SimBoard5016BState } from '../../simulator/simTypes';
 import { Board5016BComponentSvg } from './Board5016BComponentSvg';
+import { dsoChannelColor } from './oscilloscopeRenderer';
 
 export interface HoveredPinInfo {
   componentId: string;
@@ -51,7 +54,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   onButtonPressEnd,
   onOpenScope,
 }) => {
-  const spec = COMPONENT_SPECS[comp.type];
+  const spec = getComponentSpec(comp);
   if (!spec) return null;
 
   const pinNodes = spec.pins.map((pin) => {
@@ -446,23 +449,33 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
       </g>
     );
   } else if (comp.type === 'oscilloscope') {
-    const ch1Sig = solved.netSignals?.[`${comp.id}:CH1`] ?? null;
-    const ch2Sig = solved.netSignals?.[`${comp.id}:CH2`] ?? null;
-    const buildMiniTrace = (sig: typeof ch1Sig, baseY: number): string => {
-      if (!sig) return `M 14 ${baseY} L 100 ${baseY}`;
+    const channelCount = getScopeChannelCount(comp);
+    const W = spec.width;
+    const screenX = 12;
+    const screenY = 13;
+    const screenW = W - 62;
+    const screenH = 52;
+    const traceX0 = screenX + 2;
+    const traceX1 = screenX + screenW - 2;
+    const laneH = screenH / channelCount;
+    const amp = Math.min(10, laneH * 0.4);
+    const knobX = screenX + screenW + 14;
+
+    const buildMiniTrace = (sig: NetSignalInfo | null, baseY: number): string => {
+      if (!sig) return `M ${traceX0} ${baseY} L ${traceX1} ${baseY}`;
       if (sig.kind === 'dc') {
         const norm = Math.max(-1, Math.min(1, sig.dcVoltage / 5));
-        const y = baseY - norm * 10;
-        return `M 14 ${y.toFixed(1)} L 100 ${y.toFixed(1)}`;
+        const y = baseY - norm * amp;
+        return `M ${traceX0} ${y.toFixed(1)} L ${traceX1} ${y.toFixed(1)}`;
       }
-      const lo = baseY - Math.max(-1, Math.min(1, sig.lowVoltage / 5)) * 10;
-      const hi = baseY - Math.max(-1, Math.min(1, sig.highVoltage / 5)) * 10;
+      const lo = baseY - Math.max(-1, Math.min(1, sig.lowVoltage / 5)) * amp;
+      const hi = baseY - Math.max(-1, Math.min(1, sig.highVoltage / 5)) * amp;
       const duty = Math.max(0.12, Math.min(0.88, sig.dutyCycle));
-      const period = 28;
+      const period = (traceX1 - traceX0) / 3;
       const hiW = period * duty;
       const parts: string[] = [];
       for (let i = 0; i < 3; i++) {
-        const sx = 14 + i * period;
+        const sx = traceX0 + i * period;
         const midX = sx + hiW;
         const ex = sx + period;
         if (i === 0) parts.push(`M ${sx.toFixed(1)} ${lo.toFixed(1)}`);
@@ -470,13 +483,26 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           `L ${sx.toFixed(1)} ${hi.toFixed(1)}`,
           `L ${midX.toFixed(1)} ${hi.toFixed(1)}`,
           `L ${midX.toFixed(1)} ${lo.toFixed(1)}`,
-          `L ${Math.min(100, ex).toFixed(1)} ${lo.toFixed(1)}`,
+          `L ${Math.min(traceX1, ex).toFixed(1)} ${lo.toFixed(1)}`,
         );
       }
       return parts.join(' ');
     };
-    const ch1Active = Boolean(ch1Sig && (ch1Sig.kind !== 'dc' || Math.abs(ch1Sig.dcVoltage) > 0.05));
-    const ch2Active = Boolean(ch2Sig && (ch2Sig.kind !== 'dc' || Math.abs(ch2Sig.dcVoltage) > 0.05));
+
+    const traces = Array.from({ length: channelCount }, (_, i) => {
+      const sig = solved.netSignals?.[`${comp.id}:${scopeChannelPinId(i)}`] ?? null;
+      const isActive = Boolean(sig && (sig.kind !== 'dc' || Math.abs(sig.dcVoltage) > 0.05));
+      return (
+        <path
+          key={`trace-${i}`}
+          d={buildMiniTrace(sig, screenY + laneH * (i + 0.5))}
+          fill="none"
+          stroke={dsoChannelColor(i)}
+          strokeWidth={channelCount > 4 ? 1.1 : 1.4}
+          opacity={isActive ? 0.95 : 0.42}
+        />
+      );
+    });
 
     body = (
       <g
@@ -491,7 +517,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         <rect
           x={2}
           y={2}
-          width={148}
+          width={W - 4}
           height={94}
           rx={8}
           fill="#1e293b"
@@ -499,61 +525,62 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           strokeWidth={isSelected ? 2.5 : 1.8}
         />
         {/* Recessed front bezel */}
-        <rect x={8} y={8} width={136} height={68} rx={5} fill="#0f172a" stroke="#334155" strokeWidth={1} />
+        <rect x={8} y={8} width={W - 16} height={68} rx={5} fill="#0f172a" stroke="#334155" strokeWidth={1} />
         {/* LCD CRT screen */}
-        <rect x={12} y={13} width={90} height={52} rx={3} fill="#06101c" stroke="#1e3a5f" strokeWidth={1} />
-        {/* Mini 5x4 graticule */}
-        {[30, 48, 66, 84].map((gx) => (
-          <line key={`sgx-${gx}`} x1={gx} y1={13} x2={gx} y2={65} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
-        ))}
-        {[26, 39, 52].map((gy) => (
-          <line key={`sgy-${gy}`} x1={12} y1={gy} x2={102} y2={gy} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
-        ))}
-        {/* Live mini waveform traces */}
-        <path
-          d={buildMiniTrace(ch1Sig, 35)}
-          fill="none"
-          stroke="#facc15"
-          strokeWidth={1.5}
-          opacity={ch1Active ? 0.95 : 0.45}
-        />
-        <path
-          d={buildMiniTrace(ch2Sig, 50)}
-          fill="none"
-          stroke="#38bdf8"
-          strokeWidth={1.4}
-          opacity={ch2Active ? 0.95 : 0.4}
-        />
+        <rect x={screenX} y={screenY} width={screenW} height={screenH} rx={3} fill="#06101c" stroke="#1e3a5f" strokeWidth={1} />
+        {/* Mini graticule */}
+        {[1, 2, 3, 4].map((k) => {
+          const gx = screenX + (screenW * k) / 5;
+          return (
+            <line key={`sgx-${k}`} x1={gx} y1={screenY} x2={gx} y2={screenY + screenH} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
+          );
+        })}
+        {[1, 2, 3].map((k) => {
+          const gy = screenY + (screenH * k) / 4;
+          return (
+            <line key={`sgy-${k}`} x1={screenX} y1={gy} x2={screenX + screenW} y2={gy} stroke="rgba(56,189,248,0.16)" strokeWidth={0.7} />
+          );
+        })}
+        {/* Live mini waveform traces, one lane per channel */}
+        {traces}
         {/* Right-side decorative knobs & buttons */}
-        <circle cx={116} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
-        <line x1={116} y1={22} x2={119} y2={18.5} stroke="#facc15" strokeWidth={1.2} />
-        <circle cx={133} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
-        <line x1={133} y1={22} x2={130} y2={18.5} stroke="#38bdf8" strokeWidth={1.2} />
-        <circle cx={124} cy={41} r={8} fill="#334155" stroke="#94a3b8" strokeWidth={1} />
-        <line x1={124} y1={41} x2={124} y2={35} stroke="#f8fafc" strokeWidth={1.4} />
-        <rect x={109} y={55} width={13} height={7} rx={1.5} fill="#10b981" />
-        <rect x={126} y={55} width={13} height={7} rx={1.5} fill="#475569" />
+        <circle cx={knobX} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
+        <line x1={knobX} y1={22} x2={knobX + 3} y2={18.5} stroke={dsoChannelColor(0)} strokeWidth={1.2} />
+        <circle cx={knobX + 17} cy={22} r={5.5} fill="#334155" stroke="#64748b" strokeWidth={1} />
+        <line x1={knobX + 17} y1={22} x2={knobX + 14} y2={18.5} stroke={dsoChannelColor(1)} strokeWidth={1.2} />
+        <circle cx={knobX + 8} cy={41} r={8} fill="#334155" stroke="#94a3b8" strokeWidth={1} />
+        <line x1={knobX + 8} y1={41} x2={knobX + 8} y2={35} stroke="#f8fafc" strokeWidth={1.4} />
+        <rect x={knobX - 7} y={55} width={13} height={7} rx={1.5} fill="#10b981" />
+        <rect x={knobX + 10} y={55} width={13} height={7} rx={1.5} fill="#475569" />
         {/* Model & status LED */}
         <circle cx={18} cy={71} r={2.2} fill={simActive ? '#22c55e' : '#64748b'} />
         <text x={24} y={73.5} fill="#cbd5e1" fontSize={7.2} fontWeight={800} fontFamily="monospace">
-          DSO-2CH
+          DSO-{channelCount}CH
         </text>
-        <text x={140} y={73.5} fill="#64748b" fontSize={6.2} textAnchor="end">
+        <text x={W - 12} y={73.5} fill="#64748b" fontSize={6.2} textAnchor="end">
           雙擊開啟示波器
         </text>
-        {/* BNC terminal labels & rings aligned to pins (34,96), (76,96), (118,96) */}
-        <circle cx={34} cy={96} r={7} fill="#0f172a" stroke="#facc15" strokeWidth={1.6} />
-        <text x={34} y={85} fill="#facc15" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
-          CH1
-        </text>
-        <circle cx={76} cy={96} r={7} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.6} />
-        <text x={76} y={85} fill="#38bdf8" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
-          CH2
-        </text>
-        <circle cx={118} cy={96} r={7} fill="#0f172a" stroke="#94a3b8" strokeWidth={1.6} />
-        <text x={118} y={85} fill="#cbd5e1" fontSize={7.5} fontWeight={800} textAnchor="middle" fontFamily="monospace">
-          GND
-        </text>
+        {/* BNC terminal labels & rings aligned to the probe pins */}
+        {spec.pins.map((pin, i) => {
+          const isGnd = pin.id === 'GND';
+          const color = isGnd ? '#94a3b8' : dsoChannelColor(i);
+          return (
+            <g key={`bnc-${pin.id}`}>
+              <circle cx={pin.x} cy={pin.y} r={7} fill="#0f172a" stroke={color} strokeWidth={1.6} />
+              <text
+                x={pin.x}
+                y={85}
+                fill={isGnd ? '#cbd5e1' : color}
+                fontSize={7.5}
+                fontWeight={800}
+                textAnchor="middle"
+                fontFamily="monospace"
+              >
+                {pin.id}
+              </text>
+            </g>
+          );
+        })}
       </g>
     );
   } else {

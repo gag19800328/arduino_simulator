@@ -1,19 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ChevronDown, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import type { NetSignalInfo } from '../../circuit/circuitSolver';
+import { SCOPE_MAX_CHANNELS, SCOPE_MIN_CHANNELS } from '../../circuit/circuitTypes';
 import {
-  DEFAULT_SCOPE_SETTINGS,
   OscilloscopeAcquisition,
   SCOPE_TIME_PER_DIV_MS,
   SCOPE_VOLTS_PER_DIV,
   computeAutoSet,
   computeChannelMeasurements,
+  createScopeSettings,
   formatFrequency,
   formatTimePerDiv,
   formatTimeValue,
   formatVoltage,
-  type ScopeChannelKey,
+  resizeScopeSettings,
+  type ScopeChannelIndex,
   type ScopeChannelMeasurements,
+  type ScopeChannelSettings,
   type ScopeCoupling,
   type ScopeCursorMode,
   type ScopeFrame,
@@ -23,24 +26,25 @@ import {
 } from '../../circuit/oscilloscopeEngine';
 import {
   DSO_CH1_COLOR,
-  DSO_CH2_COLOR,
+  dsoChannelColor,
   dsoYToVoltage,
   getDsoLayout,
   renderOscilloscopeCanvas,
   voltageToDsoY,
 } from './oscilloscopeRenderer';
 
+export interface ScopeChannelProbe {
+  signal: NetSignalInfo | null;
+  connected: boolean;
+  sourceLabel: string;
+}
+
 export interface ScopeProbeInfo {
   scopeId: string;
   label: string;
-  ch1Signal: NetSignalInfo | null;
-  ch2Signal: NetSignalInfo | null;
+  channels: ScopeChannelProbe[];
   gndVoltage: number;
-  ch1Connected: boolean;
-  ch2Connected: boolean;
   gndConnected: boolean;
-  ch1SourceLabel: string;
-  ch2SourceLabel: string;
   gndSourceLabel: string;
 }
 
@@ -49,6 +53,7 @@ interface OscilloscopePanelProps {
   scopes: ScopeProbeInfo[];
   selectedScopeId: string | null;
   onSelectScope: (scopeId: string) => void;
+  onChangeChannelCount?: (scopeId: string, count: number) => void;
   onClose: () => void;
 }
 
@@ -62,6 +67,10 @@ const EMPTY_MEAS: ScopeChannelMeasurements = {
   periodMs: null,
   dutyPercent: null,
 };
+
+function signalsEqual(a: (NetSignalInfo | null)[], b: (NetSignalInfo | null)[]): boolean {
+  return a.length === b.length && a.every((sig, i) => signalEqual(sig, b[i]));
+}
 
 function signalEqual(a: NetSignalInfo | null, b: NetSignalInfo | null): boolean {
   if (a === b) return true;
@@ -83,17 +92,22 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   scopes,
   selectedScopeId,
   onSelectScope,
+  onChangeChannelCount,
   onClose,
 }) => {
   const currentScope =
     scopes.find((s) => s.scopeId === selectedScopeId) ?? scopes[0] ?? null;
+  const channelCount = currentScope?.channels.length ?? 0;
 
-  const [settings, setSettings] = useState<ScopeSettings>(DEFAULT_SCOPE_SETTINGS);
+  const [rawSettings, setSettings] = useState<ScopeSettings>(() =>
+    createScopeSettings(Math.max(SCOPE_MIN_CHANNELS, channelCount)),
+  );
+  // The scope component owns the channel count; the panel settings follow it.
+  const settings = resizeScopeSettings(rawSettings, Math.max(SCOPE_MIN_CHANNELS, channelCount));
   const [collapsed, setCollapsed] = useState(false);
   const [triggerStatus, setTriggerStatus] = useState<ScopeTriggerStatus>('AUTO');
-  const [ch1Meas, setCh1Meas] = useState<ScopeChannelMeasurements>(EMPTY_MEAS);
-  const [ch2Meas, setCh2Meas] = useState<ScopeChannelMeasurements>(EMPTY_MEAS);
-  const [totalSpanMs, setTotalSpanMs] = useState<number>(DEFAULT_SCOPE_SETTINGS.timePerDivMs * 10);
+  const [measurements, setMeasurements] = useState<ScopeChannelMeasurements[]>([]);
+  const [totalSpanMs, setTotalSpanMs] = useState<number>(rawSettings.timePerDivMs * 10);
   const [canvasBox, setCanvasBox] = useState<{ w: number; h: number }>({ w: 560, h: 250 });
 
   const acqRef = useRef<OscilloscopeAcquisition>(new OscilloscopeAcquisition());
@@ -103,8 +117,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   currentScopeRef.current = currentScope;
   const lastPushedRef = useRef<{
     scopeId: string;
-    ch1: NetSignalInfo | null;
-    ch2: NetSignalInfo | null;
+    signals: (NetSignalInfo | null)[];
     gndVoltage: number;
     gndConnected: boolean;
   } | null>(null);
@@ -113,6 +126,10 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const screenWrapRef = useRef<HTMLDivElement | null>(null);
   const dragTargetRef = useRef<DragTarget>(null);
+
+  useEffect(() => {
+    if (settings !== rawSettings) setSettings(settings);
+  }, [settings, rawSettings]);
 
   // Clear history when switching to a different oscilloscope instance
   useEffect(() => {
@@ -127,26 +144,24 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   useEffect(() => {
     if (!currentScope) return;
     const prev = lastPushedRef.current;
+    const signals = currentScope.channels.map((ch) => ch.signal);
     const changed =
       !prev ||
       prev.scopeId !== currentScope.scopeId ||
-      !signalEqual(prev.ch1, currentScope.ch1Signal) ||
-      !signalEqual(prev.ch2, currentScope.ch2Signal) ||
+      !signalsEqual(prev.signals, signals) ||
       Math.abs(prev.gndVoltage - currentScope.gndVoltage) >= 0.001 ||
       prev.gndConnected !== currentScope.gndConnected;
 
     if (changed) {
       acqRef.current.pushEvent({
         tMs: performance.now(),
-        ch1: currentScope.ch1Signal,
-        ch2: currentScope.ch2Signal,
+        signals,
         gndVoltage: currentScope.gndVoltage,
         gndConnected: currentScope.gndConnected,
       });
       lastPushedRef.current = {
         scopeId: currentScope.scopeId,
-        ch1: currentScope.ch1Signal,
-        ch2: currentScope.ch2Signal,
+        signals,
         gndVoltage: currentScope.gndVoltage,
         gndConnected: currentScope.gndConnected,
       };
@@ -190,8 +205,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
           height: canvasBox.h,
           frame,
           settings: s,
-          ch1Connected: Boolean(scope?.ch1Connected),
-          ch2Connected: Boolean(scope?.ch2Connected),
+          connected: s.channels.map((_, i) => Boolean(scope?.channels[i]?.connected)),
         });
       }
 
@@ -199,8 +213,9 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
         lastMeasUpdateRef.current = now;
         setTriggerStatus(frame.status);
         setTotalSpanMs(frame.totalSpanMs);
-        setCh1Meas(computeChannelMeasurements(frame.ch1, frame.totalSpanMs));
-        setCh2Meas(computeChannelMeasurements(frame.ch2, frame.totalSpanMs));
+        setMeasurements(
+          frame.channels.map((samples) => computeChannelMeasurements(samples, frame.totalSpanMs)),
+        );
       }
 
       if (frame.singleCompleted) {
@@ -249,7 +264,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
 
       if (target === 'trigger') {
         setSettings((prev) => {
-          const ch = prev[prev.triggerSource];
+          const ch = prev.channels[prev.triggerSource] ?? prev.channels[0];
           const v = dsoYToVoltage(localY, ch.voltsPerDiv, ch.offsetDiv, layout);
           const clamped = Math.max(-10, Math.min(10, Math.round(v * 20) / 20));
           return { ...prev, triggerLevelV: clamped };
@@ -288,7 +303,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     const ly = e.clientY - rect.top;
 
     // Right bezel trigger arrow hit area
-    const trigCh = settings[settings.triggerSource];
+    const trigCh = settings.channels[settings.triggerSource] ?? settings.channels[0];
     const trigY = voltageToDsoY(settings.triggerLevelV, trigCh.voltsPerDiv, trigCh.offsetDiv, layout);
     if (lx >= layout.padLeft + layout.plotW - 10 && Math.abs(ly - trigY) <= 14) {
       e.preventDefault();
@@ -313,14 +328,18 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     }
   };
 
-  const updateChannel = (
-    key: ScopeChannelKey,
-    patch: Partial<ScopeSettings['ch1']>,
-  ) => {
+  const updateChannel = (index: ScopeChannelIndex, patch: Partial<ScopeChannelSettings>) => {
     setSettings((prev) => ({
       ...prev,
-      [key]: { ...prev[key], ...patch },
+      channels: prev.channels.map((ch, i) => (i === index ? { ...ch, ...patch } : ch)),
     }));
+  };
+
+  const changeChannelCount = (delta: -1 | 1) => {
+    if (!currentScope || !onChangeChannelCount) return;
+    const next = channelCount + delta;
+    if (next < SCOPE_MIN_CHANNELS || next > SCOPE_MAX_CHANNELS) return;
+    onChangeChannelCount(currentScope.scopeId, next);
   };
 
   const handleRunStop = () => {
@@ -368,18 +387,24 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     }
     if (settings.cursorMode === 'voltage') {
       const layout = getDsoLayout(canvasBox.w, canvasBox.h);
-      const cCh = settings[settings.cursorChannel];
+      const cCh = settings.channels[settings.cursorChannel] ?? settings.channels[0];
       const v1 = dsoYToVoltage(layout.padTop + settings.cursorY1 * layout.plotH, cCh.voltsPerDiv, cCh.offsetDiv, layout);
       const v2 = dsoYToVoltage(layout.padTop + settings.cursorY2 * layout.plotH, cCh.voltsPerDiv, cCh.offsetDiv, layout);
-      return `${settings.cursorChannel.toUpperCase()} Y1 ${formatVoltage(v1)} · Y2 ${formatVoltage(v2)} · ΔV ${formatVoltage(Math.abs(v2 - v1))}`;
+      return `CH${settings.cursorChannel + 1} Y1 ${formatVoltage(v1)} · Y2 ${formatVoltage(v2)} · ΔV ${formatVoltage(Math.abs(v2 - v1))}`;
     }
     return null;
   })();
 
-  const renderChannelControls = (key: ScopeChannelKey, label: string, color: string) => {
-    const ch = settings[key];
+  const renderChannelControls = (key: ScopeChannelIndex) => {
+    const ch = settings.channels[key];
+    const label = `CH${key + 1}`;
+    const color = dsoChannelColor(key);
     return (
-      <div className="dso-section" style={{ borderLeftColor: ch.enabled ? color : '#334155' }}>
+      <div
+        key={key}
+        className="dso-section"
+        style={{ borderLeftColor: ch.enabled ? color : '#334155' }}
+      >
         <div className="dso-section-head">
           <button
             type="button"
@@ -472,16 +497,41 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
           <span className={`dso-status-badge ${triggerStatus.toLowerCase()}`}>
             {triggerStatus}
           </span>
+          {currentScope && onChangeChannelCount && (
+            <div className="dso-step-group" role="group" aria-label="示波器通道數">
+              <button
+                type="button"
+                className="dso-step-btn"
+                onClick={() => changeChannelCount(-1)}
+                disabled={channelCount <= SCOPE_MIN_CHANNELS}
+                title="減少一個通道（移除最後一個通道與其探棒接線）"
+                aria-label="減少通道"
+              >
+                <Minus size={11} />
+              </button>
+              <span className="dso-ch-count">{channelCount}CH</span>
+              <button
+                type="button"
+                className="dso-step-btn"
+                onClick={() => changeChannelCount(1)}
+                disabled={channelCount >= SCOPE_MAX_CHANNELS}
+                title="增加一個通道"
+                aria-label="增加通道"
+              >
+                <Plus size={11} />
+              </button>
+            </div>
+          )}
           {currentScope && (
             <span className="dso-probe-summary">
-              <span style={{ color: currentScope.ch1Connected ? DSO_CH1_COLOR : '#64748b' }}>
-                CH1: {currentScope.ch1SourceLabel}
-              </span>
-              {' · '}
-              <span style={{ color: currentScope.ch2Connected ? DSO_CH2_COLOR : '#64748b' }}>
-                CH2: {currentScope.ch2SourceLabel}
-              </span>
-              {' · '}
+              {currentScope.channels.map((ch, i) => (
+                <React.Fragment key={i}>
+                  <span style={{ color: ch.connected ? dsoChannelColor(i) : '#64748b' }}>
+                    CH{i + 1}: {ch.sourceLabel}
+                  </span>
+                  {' · '}
+                </React.Fragment>
+              ))}
               <span style={{ color: currentScope.gndConnected ? '#cbd5e1' : '#f59e0b' }}>
                 GND: {currentScope.gndSourceLabel}
               </span>
@@ -533,12 +583,15 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
               className="dso-mini-select"
               value={settings.cursorChannel}
               onChange={(e) =>
-                setSettings((prev) => ({ ...prev, cursorChannel: e.target.value as ScopeChannelKey }))
+                setSettings((prev) => ({ ...prev, cursorChannel: Number(e.target.value) }))
               }
               aria-label="電壓游標參考通道"
             >
-              <option value="ch1">CH1</option>
-              <option value="ch2">CH2</option>
+              {settings.channels.map((_, i) => (
+                <option key={i} value={i}>
+                  CH{i + 1}
+                </option>
+              ))}
             </select>
           )}
           <button
@@ -576,8 +629,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
 
             {/* Right: Benchtop Front-Panel Controls */}
             <div className="dso-controls">
-              {renderChannelControls('ch1', 'CH1', DSO_CH1_COLOR)}
-              {renderChannelControls('ch2', 'CH2', DSO_CH2_COLOR)}
+              {settings.channels.map((_, i) => renderChannelControls(i))}
 
               {/* Horizontal Timebase */}
               <div className="dso-section" style={{ borderLeftColor: '#94a3b8' }}>
@@ -642,18 +694,35 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
                   <span className="dso-sec-label" style={{ color: '#fdba74' }}>
                     觸發 (Trigger)
                   </span>
-                  <div className="dso-seg-group">
-                    {(['ch1', 'ch2'] as ScopeChannelKey[]).map((src) => (
-                      <button
-                        key={src}
-                        type="button"
-                        className={`dso-seg-btn ${settings.triggerSource === src ? 'active' : ''}`}
-                        onClick={() => setSettings((prev) => ({ ...prev, triggerSource: src }))}
-                      >
-                        {src.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
+                  {settings.channels.length <= 4 ? (
+                    <div className="dso-seg-group" role="group" aria-label="觸發來源">
+                      {settings.channels.map((_, src) => (
+                        <button
+                          key={src}
+                          type="button"
+                          className={`dso-seg-btn ${settings.triggerSource === src ? 'active' : ''}`}
+                          onClick={() => setSettings((prev) => ({ ...prev, triggerSource: src }))}
+                        >
+                          CH{src + 1}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <select
+                      className="dso-mini-select"
+                      value={settings.triggerSource}
+                      onChange={(e) =>
+                        setSettings((prev) => ({ ...prev, triggerSource: Number(e.target.value) }))
+                      }
+                      aria-label="觸發來源"
+                    >
+                      {settings.channels.map((_, src) => (
+                        <option key={src} value={src}>
+                          CH{src + 1}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <div className="dso-seg-group">
                     <button
                       type="button"
@@ -710,7 +779,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
                     type="button"
                     className="dso-seg-btn"
                     onClick={() => {
-                      const meas = settings.triggerSource === 'ch1' ? ch1Meas : ch2Meas;
+                      const meas = measurements[settings.triggerSource] ?? EMPTY_MEAS;
                       const mid =
                         meas.vpp >= 0.2
                           ? Math.round(((meas.vMax + meas.vMin) / 2) * 20) / 20
@@ -728,30 +797,23 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
 
           {/* Automatic Measurements & Cursor Readout Strip */}
           <div className="dso-measurements">
-            {settings.ch1.enabled && (
-              <div className="dso-meas-group" style={{ borderLeftColor: DSO_CH1_COLOR }}>
-                <span className="dso-meas-ch" style={{ color: DSO_CH1_COLOR }}>CH1</span>
-                <span>Vpp <b>{formatVoltage(ch1Meas.vpp)}</b></span>
-                <span>Vmax <b>{formatVoltage(ch1Meas.vMax)}</b></span>
-                <span>Vmin <b>{formatVoltage(ch1Meas.vMin)}</b></span>
-                <span>Vavg <b>{formatVoltage(ch1Meas.vAvg)}</b></span>
-                <span>Vrms <b>{formatVoltage(ch1Meas.vRms)}</b></span>
-                <span>Freq <b>{formatFrequency(ch1Meas.frequencyHz)}</b></span>
-                <span>Duty <b>{ch1Meas.dutyPercent !== null ? `${ch1Meas.dutyPercent.toFixed(1)}%` : '--'}</b></span>
-              </div>
-            )}
-            {settings.ch2.enabled && (
-              <div className="dso-meas-group" style={{ borderLeftColor: DSO_CH2_COLOR }}>
-                <span className="dso-meas-ch" style={{ color: DSO_CH2_COLOR }}>CH2</span>
-                <span>Vpp <b>{formatVoltage(ch2Meas.vpp)}</b></span>
-                <span>Vmax <b>{formatVoltage(ch2Meas.vMax)}</b></span>
-                <span>Vmin <b>{formatVoltage(ch2Meas.vMin)}</b></span>
-                <span>Vavg <b>{formatVoltage(ch2Meas.vAvg)}</b></span>
-                <span>Vrms <b>{formatVoltage(ch2Meas.vRms)}</b></span>
-                <span>Freq <b>{formatFrequency(ch2Meas.frequencyHz)}</b></span>
-                <span>Duty <b>{ch2Meas.dutyPercent !== null ? `${ch2Meas.dutyPercent.toFixed(1)}%` : '--'}</b></span>
-              </div>
-            )}
+            {settings.channels.map((cfg, i) => {
+              if (!cfg.enabled) return null;
+              const meas = measurements[i] ?? EMPTY_MEAS;
+              const color = dsoChannelColor(i);
+              return (
+                <div key={i} className="dso-meas-group" style={{ borderLeftColor: color }}>
+                  <span className="dso-meas-ch" style={{ color }}>CH{i + 1}</span>
+                  <span>Vpp <b>{formatVoltage(meas.vpp)}</b></span>
+                  <span>Vmax <b>{formatVoltage(meas.vMax)}</b></span>
+                  <span>Vmin <b>{formatVoltage(meas.vMin)}</b></span>
+                  <span>Vavg <b>{formatVoltage(meas.vAvg)}</b></span>
+                  <span>Vrms <b>{formatVoltage(meas.vRms)}</b></span>
+                  <span>Freq <b>{formatFrequency(meas.frequencyHz)}</b></span>
+                  <span>Duty <b>{meas.dutyPercent !== null ? `${meas.dutyPercent.toFixed(1)}%` : '--'}</b></span>
+                </div>
+              );
+            })}
             {cursorSummary && <div className="dso-cursor-readout">{cursorSummary}</div>}
           </div>
         </>

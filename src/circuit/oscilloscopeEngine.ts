@@ -1,4 +1,5 @@
 import type { NetSignalInfo } from './circuitSolver';
+import { SCOPE_DEFAULT_CHANNELS } from './circuitTypes';
 
 export const SCOPE_H_DIVS = 10;
 export const SCOPE_V_DIVS = 8;
@@ -13,7 +14,8 @@ export type ScopeTriggerMode = 'auto' | 'normal' | 'single';
 export type ScopeTriggerSlope = 'rising' | 'falling';
 export type ScopeTriggerStatus = 'AUTO' | 'TRIG' | 'WAIT' | 'STOP';
 export type ScopeCursorMode = 'off' | 'time' | 'voltage';
-export type ScopeChannelKey = 'ch1' | 'ch2';
+/** Zero-based channel index (0 = CH1). */
+export type ScopeChannelIndex = number;
 
 export interface ScopeChannelSettings {
   enabled: boolean;
@@ -24,64 +26,98 @@ export interface ScopeChannelSettings {
 }
 
 export interface ScopeSettings {
-  ch1: ScopeChannelSettings;
-  ch2: ScopeChannelSettings;
+  channels: ScopeChannelSettings[];
   timePerDivMs: number;
   horizOffsetDiv: number;
-  triggerSource: ScopeChannelKey;
+  triggerSource: ScopeChannelIndex;
   triggerSlope: ScopeTriggerSlope;
   triggerLevelV: number;
   triggerMode: ScopeTriggerMode;
   running: boolean;
   cursorMode: ScopeCursorMode;
-  cursorChannel: ScopeChannelKey;
+  cursorChannel: ScopeChannelIndex;
   cursorX1: number; // 0..1 across horizontal plot
   cursorX2: number; // 0..1 across horizontal plot
   cursorY1: number; // 0..1 top-to-bottom across vertical plot
   cursorY2: number; // 0..1 top-to-bottom across vertical plot
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ScopeSettings = {
-  ch1: {
+/** Splits the screen into equal lanes so each channel's baseline sits in its own band. */
+function laneOffsetDiv(index: number, count: number): number {
+  const laneH = SCOPE_V_DIVS / Math.max(1, count);
+  const baseline = SCOPE_V_DIVS / 2 - laneH * (index + 1) + laneH * 0.25;
+  // Round down so a positive signal keeps the headroom above its baseline (slider step is 0.5).
+  return Math.floor(baseline * 2) / 2;
+}
+
+function laneVoltsPerDiv(count: number): number {
+  return SCOPE_V_DIVS / Math.max(1, count) < 3 ? 5 : 2;
+}
+
+export function defaultChannelSettings(index: number, count: number): ScopeChannelSettings {
+  return {
     enabled: true,
     coupling: 'DC',
-    voltsPerDiv: 2,
-    offsetDiv: -1,
+    voltsPerDiv: laneVoltsPerDiv(count),
+    offsetDiv: laneOffsetDiv(index, count),
     probeAttn: 1,
-  },
-  ch2: {
-    enabled: true,
-    coupling: 'DC',
-    voltsPerDiv: 2,
-    offsetDiv: -3,
-    probeAttn: 1,
-  },
-  timePerDivMs: 5,
-  horizOffsetDiv: 0,
-  triggerSource: 'ch1',
-  triggerSlope: 'rising',
-  triggerLevelV: 2.5,
-  triggerMode: 'auto',
-  running: true,
-  cursorMode: 'off',
-  cursorChannel: 'ch1',
-  cursorX1: 0.25,
-  cursorX2: 0.75,
-  cursorY1: 0.25,
-  cursorY2: 0.75,
-};
+  };
+}
+
+export function createScopeSettings(channelCount: number = SCOPE_DEFAULT_CHANNELS): ScopeSettings {
+  const count = Math.max(1, Math.floor(channelCount));
+  return {
+    channels: Array.from({ length: count }, (_, i) => defaultChannelSettings(i, count)),
+    timePerDivMs: 5,
+    horizOffsetDiv: 0,
+    triggerSource: 0,
+    triggerSlope: 'rising',
+    triggerLevelV: 2.5,
+    triggerMode: 'auto',
+    running: true,
+    cursorMode: 'off',
+    cursorChannel: 0,
+    cursorX1: 0.25,
+    cursorX2: 0.75,
+    cursorY1: 0.25,
+    cursorY2: 0.75,
+  };
+}
+
+export const DEFAULT_SCOPE_SETTINGS: ScopeSettings = createScopeSettings();
+
+/**
+ * Adapts settings to a new channel count: existing channels keep coupling, probe and enable state,
+ * every channel is re-laid out into its own lane, and trigger/cursor sources stay in range.
+ */
+export function resizeScopeSettings(settings: ScopeSettings, channelCount: number): ScopeSettings {
+  const count = Math.max(1, Math.floor(channelCount));
+  if (count === settings.channels.length) return settings;
+  const channels = Array.from({ length: count }, (_, i) => {
+    const base = defaultChannelSettings(i, count);
+    const prev = settings.channels[i];
+    return prev
+      ? { ...prev, voltsPerDiv: base.voltsPerDiv, offsetDiv: base.offsetDiv }
+      : base;
+  });
+  return {
+    ...settings,
+    channels,
+    triggerSource: Math.min(settings.triggerSource, count - 1),
+    cursorChannel: Math.min(settings.cursorChannel, count - 1),
+  };
+}
 
 export interface ScopeHistoryEvent {
   tMs: number;
-  ch1: NetSignalInfo | null;
-  ch2: NetSignalInfo | null;
+  /** Signal per channel, indexed like ScopeSettings.channels (missing entries read as 0 V). */
+  signals: (NetSignalInfo | null)[];
   gndVoltage: number;
   gndConnected: boolean;
 }
 
 export interface ScopeFrame {
-  ch1: Float64Array;
-  ch2: Float64Array;
+  channels: Float64Array[];
   tStartMs: number;
   tEndMs: number;
   totalSpanMs: number;
@@ -245,11 +281,10 @@ export class OscilloscopeAcquisition {
     return list[lo];
   }
 
-  private evaluateRaw(channel: ScopeChannelKey, tMs: number): number {
+  private evaluateRaw(channel: ScopeChannelIndex, tMs: number): number {
     const ev = this.getEventAt(tMs);
     if (!ev) return 0;
-    const sig = channel === 'ch1' ? ev.ch1 : ev.ch2;
-    return evaluateSignalAt(sig, ev.gndVoltage, tMs);
+    return evaluateSignalAt(ev.signals[channel] ?? null, ev.gndVoltage, tMs);
   }
 
   private sampleWindow(
@@ -257,20 +292,20 @@ export class OscilloscopeAcquisition {
     tEndMs: number,
     settings: ScopeSettings,
     sampleCount: number,
-  ): { ch1: Float64Array; ch2: Float64Array } {
+  ): Float64Array[] {
     const n = Math.max(2, sampleCount);
-    const ch1Raw = new Float64Array(n);
-    const ch2Raw = new Float64Array(n);
     const span = tEndMs - tStartMs;
-    for (let i = 0; i < n; i++) {
-      const t = tStartMs + (span * i) / (n - 1);
-      ch1Raw[i] = this.evaluateRaw('ch1', t);
-      ch2Raw[i] = this.evaluateRaw('ch2', t);
-    }
-    return {
-      ch1: applyCoupling(ch1Raw, settings.ch1.coupling, settings.ch1.probeAttn),
-      ch2: applyCoupling(ch2Raw, settings.ch2.coupling, settings.ch2.probeAttn),
-    };
+    return settings.channels.map((cfg, ch) => {
+      const raw = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        raw[i] = this.evaluateRaw(ch, tStartMs + (span * i) / (n - 1));
+      }
+      return applyCoupling(raw, cfg.coupling, cfg.probeAttn);
+    });
+  }
+
+  private emptyChannels(settings: ScopeSettings, sampleCount: number): Float64Array[] {
+    return settings.channels.map(() => new Float64Array(sampleCount));
   }
 
   /**
@@ -309,8 +344,8 @@ export class OscilloscopeAcquisition {
     preferLatest: boolean,
   ): number | null {
     const chKey = settings.triggerSource;
-    const chCfg = settings[chKey];
-    if (chCfg.coupling === 'GND') return null;
+    const chCfg = settings.channels[chKey];
+    if (!chCfg || chCfg.coupling === 'GND') return null;
 
     // For AC coupling, approximate DC mean across the search window for trigger comparison
     let dcOffset = 0;
@@ -362,10 +397,8 @@ export class OscilloscopeAcquisition {
       if (this.lastCapturedFrame) {
         return { ...this.lastCapturedFrame, status: 'STOP', singleCompleted: false };
       }
-      const empty = new Float64Array(sampleCount);
       return {
-        ch1: empty,
-        ch2: empty.slice(),
+        channels: this.emptyChannels(settings, sampleCount),
         tStartMs: nowMs - preSpanMs,
         tEndMs: nowMs + postSpanMs,
         totalSpanMs,
@@ -392,10 +425,8 @@ export class OscilloscopeAcquisition {
           if (this.lastCapturedFrame) {
             return { ...this.lastCapturedFrame, status: 'WAIT', singleCompleted: false };
           }
-          const empty = new Float64Array(sampleCount);
           return {
-            ch1: empty,
-            ch2: empty.slice(),
+            channels: this.emptyChannels(settings, sampleCount),
             tStartMs: nowMs - preSpanMs,
             tEndMs: nowMs + postSpanMs,
             totalSpanMs,
@@ -412,12 +443,11 @@ export class OscilloscopeAcquisition {
       const trigT = this.pendingSingleTriggerMs;
       const tStartMs = trigT - preSpanMs;
       const tEndMs = trigT + postSpanMs;
-      const { ch1, ch2 } = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
+      const channels = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
 
       if (nowMs >= tEndMs) {
         const frame: ScopeFrame = {
-          ch1,
-          ch2,
+          channels,
           tStartMs,
           tEndMs,
           totalSpanMs,
@@ -434,8 +464,7 @@ export class OscilloscopeAcquisition {
       }
 
       const livePartial: ScopeFrame = {
-        ch1,
-        ch2,
+        channels,
         tStartMs,
         tEndMs,
         totalSpanMs,
@@ -466,10 +495,9 @@ export class OscilloscopeAcquisition {
     if (hit !== null) {
       const tStartMs = hit - preSpanMs;
       const tEndMs = hit + postSpanMs;
-      const { ch1, ch2 } = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
+      const channels = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
       const frame: ScopeFrame = {
-        ch1,
-        ch2,
+        channels,
         tStartMs,
         tEndMs,
         totalSpanMs,
@@ -488,10 +516,8 @@ export class OscilloscopeAcquisition {
       if (this.lastTriggeredFrame) {
         return { ...this.lastTriggeredFrame, status: 'WAIT', singleCompleted: false };
       }
-      const empty = new Float64Array(sampleCount);
       return {
-        ch1: empty,
-        ch2: empty.slice(),
+        channels: this.emptyChannels(settings, sampleCount),
         tStartMs: nowMs - totalSpanMs,
         tEndMs: nowMs,
         totalSpanMs,
@@ -506,10 +532,9 @@ export class OscilloscopeAcquisition {
     // AUTO free-run fallback
     const tStartMs = nowMs - totalSpanMs;
     const tEndMs = nowMs;
-    const { ch1, ch2 } = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
+    const channels = this.sampleWindow(tStartMs, tEndMs, settings, sampleCount);
     const frame: ScopeFrame = {
-      ch1,
-      ch2,
+      channels,
       tStartMs,
       tEndMs,
       totalSpanMs,
@@ -644,60 +669,56 @@ export function computeAutoSet(
   latestEvent: ScopeHistoryEvent | null,
   current: ScopeSettings,
 ): ScopeSettings {
-  const ch1Sig = current.ch1.enabled ? latestEvent?.ch1 ?? null : null;
-  const ch2Sig = current.ch2.enabled ? latestEvent?.ch2 ?? null : null;
   const gndV = latestEvent?.gndVoltage ?? 0;
+  const sigs = current.channels.map((cfg, i) =>
+    cfg.enabled ? latestEvent?.signals[i] ?? null : null,
+  );
 
-  const primary =
-    ch1Sig && ch1Sig.kind !== 'dc'
-      ? { key: 'ch1' as const, sig: ch1Sig }
-      : ch2Sig && ch2Sig.kind !== 'dc'
-        ? { key: 'ch2' as const, sig: ch2Sig }
-        : ch1Sig
-          ? { key: 'ch1' as const, sig: ch1Sig }
-          : ch2Sig
-            ? { key: 'ch2' as const, sig: ch2Sig }
-            : null;
+  let primaryIdx = sigs.findIndex((sig) => sig !== null && sig.kind !== 'dc');
+  if (primaryIdx < 0) primaryIdx = sigs.findIndex((sig) => sig !== null);
+  const primary = primaryIdx >= 0 ? sigs[primaryIdx] : null;
 
   let timePerDivMs = 10;
   let triggerLevelV = 2.5;
-  const triggerSource: ScopeChannelKey = primary?.key ?? current.triggerSource;
+  const triggerSource: ScopeChannelIndex = primaryIdx >= 0 ? primaryIdx : current.triggerSource;
 
-  if (primary && primary.sig.kind !== 'dc' && primary.sig.frequencyHz > 0) {
-    const periodMs = 1000 / primary.sig.frequencyHz;
+  if (primary && primary.kind !== 'dc' && primary.frequencyHz > 0) {
+    const periodMs = 1000 / primary.frequencyHz;
     // Target ~3 periods across 10 horizontal divisions
     timePerDivMs = pickNearestScale(periodMs * 0.25, SCOPE_TIME_PER_DIV_MS);
-    const hi = primary.sig.highVoltage - gndV;
-    const lo = primary.sig.lowVoltage - gndV;
+    const hi = primary.highVoltage - gndV;
+    const lo = primary.lowVoltage - gndV;
     triggerLevelV = Math.round(((hi + lo) / 2) * 10) / 10;
   } else if (primary) {
-    const v = primary.sig.dcVoltage - gndV;
+    const v = primary.dcVoltage - gndV;
     triggerLevelV = v >= 2.5 ? 2.5 : Math.round((v / 2) * 10) / 10;
   }
+
+  // Each enabled channel gets an equal lane; its scale is chosen so the signal fits that lane.
+  const enabledIdx = current.channels.flatMap((cfg, i) => (cfg.enabled ? [i] : []));
+  const laneCount = Math.max(1, enabledIdx.length);
+  const laneH = SCOPE_V_DIVS / laneCount;
 
   const pickVoltsPerDiv = (sig: NetSignalInfo | null, fallback: number): number => {
     if (!sig) return fallback;
     const hi = Math.abs(sig.highVoltage - gndV);
     const lo = Math.abs(sig.lowVoltage - gndV);
     const peak = Math.max(hi, lo, Math.abs(sig.dcVoltage - gndV), 0.5);
-    return pickNearestScale(peak / 2.6, SCOPE_VOLTS_PER_DIV);
+    return pickNearestScale(peak / Math.min(2.6, laneH * 0.8), SCOPE_VOLTS_PER_DIV);
   };
 
-  const ch1V = pickVoltsPerDiv(ch1Sig, current.ch1.voltsPerDiv);
-  const ch2V = pickVoltsPerDiv(ch2Sig, current.ch2.voltsPerDiv);
+  const channels = current.channels.map((cfg, i) => {
+    const lane = enabledIdx.indexOf(i);
+    return {
+      ...cfg,
+      voltsPerDiv: pickVoltsPerDiv(sigs[i], cfg.voltsPerDiv),
+      offsetDiv: lane >= 0 ? laneOffsetDiv(lane, laneCount) : cfg.offsetDiv,
+    };
+  });
 
   return {
     ...current,
-    ch1: {
-      ...current.ch1,
-      voltsPerDiv: ch1V,
-      offsetDiv: current.ch1.enabled && current.ch2.enabled ? -0.5 : -2,
-    },
-    ch2: {
-      ...current.ch2,
-      voltsPerDiv: ch2V,
-      offsetDiv: current.ch1.enabled && current.ch2.enabled ? -3 : -2,
-    },
+    channels,
     timePerDivMs,
     horizOffsetDiv: 0,
     triggerSource,

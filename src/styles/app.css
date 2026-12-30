@@ -2920,6 +2920,10 @@ body,
   font-size: 10.5px;
   color: #94a3b8;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .dso-action-btn {
@@ -3102,8 +3106,22 @@ body,
   padding: 0;
 }
 
-.dso-step-btn:hover {
+.dso-step-btn:hover:not(:disabled) {
   background: #334155;
+}
+
+.dso-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dso-ch-count {
+  min-width: 30px;
+  text-align: center;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
 }
 
 .dso-control-row {
@@ -3177,3 +3195,22 @@ body,
   white-space: nowrap;
 }
 
+
+.circuit-scope-channels {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.circuit-scope-channels b {
+  min-width: 30px;
+  text-align: center;
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+
+.circuit-scope-channels .circuit-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

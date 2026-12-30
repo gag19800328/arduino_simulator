@@ -12,11 +12,17 @@ import type { CircuitSolveResult } from '../circuit/circuitSolver';
 import {
   COMPONENT_SPECS,
   DEFAULT_CIRCUIT_VIEWPORT,
+  SCOPE_DEFAULT_CHANNELS,
+  SCOPE_MAX_CHANNELS,
+  SCOPE_MIN_CHANNELS,
   WIRE_COLOR_PRESETS,
   buildWireSvgPath,
   findWireInsertSegmentIndex,
   generateButtonBounceSequence,
+  getComponentSpec,
   getPinWorldPos,
+  getScopeChannelCount,
+  scopeChannelPinId,
   snapWirePoint,
   zoomCircuitViewport,
   type CircuitComponent,
@@ -63,7 +69,7 @@ const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: st
   { type: 'resistor', label: '電阻', desc: '限流保護' },
   { type: 'led', label: 'LED 燈', desc: '發光二極體' },
   { type: 'button', label: '按鈕開關', desc: '微動開關' },
-  { type: 'oscilloscope', label: '示波器 (DSO)', desc: '雙通道真實示波器' },
+  { type: 'oscilloscope', label: '示波器 (DSO)', desc: `多通道真實示波器（預設 ${SCOPE_DEFAULT_CHANNELS}CH）` },
   // 5016B 教具板專屬元件
   { type: 'dc_motor', label: '減速馬達', desc: '5016B · D2,D3~' },
   { type: 'servo_sg90', label: '伺服馬達 SG90', desc: '5016B · D6~' },
@@ -328,6 +334,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       base.pressed = false;
     }
     if (type === 'oscilloscope') {
+      base.scopeChannels = SCOPE_DEFAULT_CHANNELS;
       const existingScopes = circuit.components.filter((c) => c.type === 'oscilloscope').length;
       base.x = 520 + (existingScopes % 3) * 32;
       base.y = 40 + (existingScopes % 3) * 28;
@@ -354,6 +361,22 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     } else {
       setScopePanelOpen(false);
     }
+  };
+
+  const handleChangeScopeChannels = (scopeId: string, count: number) => {
+    const next = Math.max(SCOPE_MIN_CHANNELS, Math.min(SCOPE_MAX_CHANNELS, Math.round(count)));
+    onChangeCircuit((prev) => {
+      const scope = prev.components.find((c) => c.id === scopeId && c.type === 'oscilloscope');
+      if (!scope || getScopeChannelCount(scope) === next) return prev;
+      // Probe wires on channels that no longer exist would reference missing pins.
+      const keptPins = new Set(getComponentSpec({ ...scope, scopeChannels: next }).pins.map((p) => p.id));
+      const onRemovedPin = (ep: WireEndpoint) => ep.componentId === scopeId && !keptPins.has(ep.pinId);
+      return {
+        components: prev.components.map((c) => (c.id === scopeId ? { ...c, scopeChannels: next } : c)),
+        wires: prev.wires.filter((w) => !onRemovedPin(w.from) && !onRemovedPin(w.to)),
+      };
+    });
+    if (pendingWireFrom?.componentId === scopeId) setPendingWireFrom(null);
   };
 
   const handleLoadPreset = (presetId: string) => {
@@ -590,7 +613,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
     const resolvePinInfo = (
       scopeId: string,
-      pinId: 'CH1' | 'CH2' | 'GND',
+      pinId: string,
     ): { connected: boolean; label: string } => {
       const startKey = `${scopeId}:${pinId}`;
       const directNeighbors = pinWires.get(startKey);
@@ -610,7 +633,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
         const comp = compMap.get(ep.componentId);
         if (!comp) continue;
-        const spec = COMPONENT_SPECS[comp.type];
+        const spec = getComponentSpec(comp);
         const pinDef = spec?.pins.find((p) => p.id === ep.pinId);
         const label = `${spec?.name ?? comp.type} · ${pinDef?.label ?? ep.pinId}`;
 
@@ -642,20 +665,22 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     };
 
     return scopeComps.map((sc, idx) => {
-      const ch1Info = resolvePinInfo(sc.id, 'CH1');
-      const ch2Info = resolvePinInfo(sc.id, 'CH2');
       const gndInfo = resolvePinInfo(sc.id, 'GND');
+      const channels = Array.from({ length: getScopeChannelCount(sc) }, (_, i) => {
+        const pinId = scopeChannelPinId(i);
+        const info = resolvePinInfo(sc.id, pinId);
+        return {
+          signal: info.connected ? solved.netSignals?.[`${sc.id}:${pinId}`] ?? null : null,
+          connected: info.connected,
+          sourceLabel: info.label,
+        };
+      });
       return {
         scopeId: sc.id,
         label: scopeComps.length > 1 ? `DSO #${idx + 1}` : 'DSO',
-        ch1Signal: ch1Info.connected ? solved.netSignals?.[`${sc.id}:CH1`] ?? null : null,
-        ch2Signal: ch2Info.connected ? solved.netSignals?.[`${sc.id}:CH2`] ?? null : null,
+        channels,
         gndVoltage: gndInfo.connected ? solved.netVoltages[`${sc.id}:GND`] ?? 0 : 0,
-        ch1Connected: ch1Info.connected,
-        ch2Connected: ch2Info.connected,
         gndConnected: gndInfo.connected,
-        ch1SourceLabel: ch1Info.label,
-        ch2SourceLabel: ch2Info.label,
         gndSourceLabel: gndInfo.label,
       };
     });
@@ -747,6 +772,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 components: prev.components.map((c) => (c.id === compId ? { ...c, ...patch } : c)),
               }))
             }
+            onChangeScopeChannels={handleChangeScopeChannels}
             onRotateSelected={handleRotateSelected}
             onFlipHorizontal={() => handleFlipSelected('horizontal')}
             onFlipVertical={() => handleFlipSelected('vertical')}
@@ -1167,6 +1193,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 scopes={scopeProbes}
                 selectedScopeId={selectedScopeId}
                 onSelectScope={setSelectedScopeId}
+                onChangeChannelCount={handleChangeScopeChannels}
                 onClose={() => setScopePanelOpen(false)}
               />
             )}
@@ -1187,7 +1214,9 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           if (selectedComp.type === 'oscilloscope') {
                             const info = scopeProbes.find((s) => s.scopeId === selectedComp.id);
                             return info
-                              ? `${base}（CH1: ${info.ch1SourceLabel} · CH2: ${info.ch2SourceLabel} · 雙擊開啟面板）`
+                              ? `${base}（${info.channels
+                                  .map((ch, i) => `CH${i + 1}: ${ch.sourceLabel}`)
+                                  .join(' · ')} · 雙擊開啟面板）`
                               : base;
                           }
                           if (selectedComp.type === 'led') {

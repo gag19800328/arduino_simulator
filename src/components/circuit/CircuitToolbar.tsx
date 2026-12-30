@@ -1,11 +1,14 @@
 import React from 'react';
-import { Activity, Pause, Play, RotateCw, Square, StepForward, Trash2 } from 'lucide-react';
+import { Activity, Minus, Pause, Play, Plus, RotateCw, Square, StepForward, Trash2 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../../circuit/circuitPresets';
 import {
   LED_COLOR_MAP,
   RESISTOR_PRESETS,
+  SCOPE_MAX_CHANNELS,
+  SCOPE_MIN_CHANNELS,
   WIRE_COLOR_PRESETS,
   formatResistance,
+  getScopeChannelCount,
   type CircuitComponent,
   type CircuitWire,
   type LedColorName,
@@ -29,6 +32,7 @@ interface CircuitToolbarProps {
   onChangeResistance: (compId: string, ohms: number) => void;
   onChangeLedColor: (compId: string, color: LedColorName) => void;
   onUpdateComponentProp?: (compId: string, patch: Partial<CircuitComponent>) => void;
+  onChangeScopeChannels?: (compId: string, count: number) => void;
   onRotateSelected: () => void;
   onFlipHorizontal?: () => void;
   onFlipVertical?: () => void;
@@ -54,6 +58,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onChangeResistance,
   onChangeLedColor,
   onUpdateComponentProp,
+  onChangeScopeChannels,
   onRotateSelected,
   onFlipHorizontal,
   onFlipVertical,
@@ -310,6 +315,36 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                 </label>
               </>
             )}
+
+            {selectedComp?.type === 'oscilloscope' && onChangeScopeChannels && (() => {
+              const count = getScopeChannelCount(selectedComp);
+              return (
+                <span className="circuit-scope-channels" role="group" aria-label="示波器通道數">
+                  通道
+                  <button
+                    type="button"
+                    className="circuit-tool-btn"
+                    onClick={() => onChangeScopeChannels(selectedComp.id, count - 1)}
+                    disabled={count <= SCOPE_MIN_CHANNELS}
+                    title="減少一個通道（移除最後一個通道與其探棒接線）"
+                    aria-label="減少示波器通道"
+                  >
+                    <Minus size={12} />
+                  </button>
+                  <b>{count}CH</b>
+                  <button
+                    type="button"
+                    className="circuit-tool-btn"
+                    onClick={() => onChangeScopeChannels(selectedComp.id, count + 1)}
+                    disabled={count >= SCOPE_MAX_CHANNELS}
+                    title="增加一個通道"
+                    aria-label="增加示波器通道"
+                  >
+                    <Plus size={12} />
+                  </button>
+                </span>
+              );
+            })()}
 
             {selectedComp &&
               selectedComp.type !== 'arduino_uno' &&

@@ -54,6 +54,23 @@ export interface CircuitComponent {
   humidity?: number; // dht11 (20..90 %)
   joyX?: number; // joystick X (0..1023)
   joyY?: number; // joystick Y (0..1023)
+  scopeChannels?: number; // oscilloscope probe channels (SCOPE_MIN_CHANNELS..SCOPE_MAX_CHANNELS)
+}
+
+export const SCOPE_MIN_CHANNELS = 1;
+export const SCOPE_MAX_CHANNELS = 8;
+export const SCOPE_DEFAULT_CHANNELS = 4;
+const SCOPE_PIN_PITCH = 28;
+const SCOPE_MIN_WIDTH = 152;
+
+export function getScopeChannelCount(comp: Pick<CircuitComponent, 'scopeChannels'>): number {
+  const n = comp.scopeChannels;
+  if (typeof n !== 'number' || !Number.isInteger(n)) return SCOPE_DEFAULT_CHANNELS;
+  return Math.max(SCOPE_MIN_CHANNELS, Math.min(SCOPE_MAX_CHANNELS, n));
+}
+
+export function scopeChannelPinId(index: number): string {
+  return `CH${index + 1}`;
 }
 
 export interface WireEndpoint {
@@ -600,18 +617,39 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
       { id: 'SW', label: 'SW (D7)', x: 6, y: 70 },
     ],
   },
-  oscilloscope: {
-    type: 'oscilloscope',
-    name: '示波器 (DSO)',
-    width: 152,
-    height: 102,
-    pins: [
-      { id: 'CH1', label: 'CH1 黃色探棒（通道 1）', x: 34, y: 96 },
-      { id: 'CH2', label: 'CH2 青色探棒（通道 2）', x: 76, y: 96 },
-      { id: 'GND', label: 'GND 接地參考夾', x: 118, y: 96 },
-    ],
-  },
+  oscilloscope: buildOscilloscopeSpec(SCOPE_DEFAULT_CHANNELS),
 };
+
+function buildOscilloscopeSpec(channels: number): ComponentSpec {
+  const pinCount = channels + 1;
+  const width = Math.max(SCOPE_MIN_WIDTH, 40 + channels * SCOPE_PIN_PITCH);
+  const startX = (width - (pinCount - 1) * SCOPE_PIN_PITCH) / 2;
+  const pins: PinDef[] = [];
+  for (let i = 0; i < channels; i++) {
+    pins.push({
+      id: scopeChannelPinId(i),
+      label: `CH${i + 1} 探棒（通道 ${i + 1}）`,
+      x: startX + i * SCOPE_PIN_PITCH,
+      y: 96,
+    });
+  }
+  pins.push({ id: 'GND', label: 'GND 接地參考夾', x: startX + channels * SCOPE_PIN_PITCH, y: 96 });
+  return { type: 'oscilloscope', name: '示波器 (DSO)', width, height: 102, pins };
+}
+
+const oscilloscopeSpecCache = new Map<number, ComponentSpec>();
+
+/** Spec for a placed component: the oscilloscope's pins and width follow its channel count. */
+export function getComponentSpec(comp: Pick<CircuitComponent, 'type' | 'scopeChannels'>): ComponentSpec {
+  if (comp.type !== 'oscilloscope') return COMPONENT_SPECS[comp.type];
+  const n = getScopeChannelCount(comp);
+  let spec = oscilloscopeSpecCache.get(n);
+  if (!spec) {
+    spec = buildOscilloscopeSpec(n);
+    oscilloscopeSpecCache.set(n, spec);
+  }
+  return spec;
+}
 
 /**
  * Computes the world (canvas SVG) coordinates of a pin on a component, accounting for mirror flips and rotation.
@@ -620,7 +658,7 @@ export function getPinWorldPos(
   comp: CircuitComponent,
   pinId: string,
 ): { x: number; y: number } | null {
-  const spec = COMPONENT_SPECS[comp.type];
+  const spec = getComponentSpec(comp);
   const pin = spec.pins.find((p) => p.id === pinId);
   if (!pin) return null;
 

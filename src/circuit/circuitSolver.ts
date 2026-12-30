@@ -1,6 +1,6 @@
 import type { SimPinState } from '../simulator/arduinoSimulator';
 import {
-  COMPONENT_SPECS,
+  getComponentSpec,
   LED_COLOR_MAP,
   type CircuitComponentType,
   type CircuitState,
@@ -196,7 +196,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
 
   // 1. Register every component pin and internal breadboard / button connections
   for (const comp of circuit.components) {
-    const spec = COMPONENT_SPECS[comp.type];
+    const spec = getComponentSpec(comp);
     if (!spec) continue; // Defensive guard against unknown component types (BUG-05)
     const breadboardGroups = new Map<string, string>();
 
@@ -255,7 +255,7 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
   const modules: ModuleTopologyRef[] = [];
 
   for (const comp of circuit.components) {
-    const spec = COMPONENT_SPECS[comp.type];
+    const spec = getComponentSpec(comp);
     if (!spec) continue;
 
     if (comp.type === 'resistor') {

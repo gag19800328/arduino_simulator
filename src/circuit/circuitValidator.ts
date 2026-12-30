@@ -1,6 +1,9 @@
 import {
   COMPONENT_SPECS,
   LED_COLOR_MAP,
+  SCOPE_MAX_CHANNELS,
+  SCOPE_MIN_CHANNELS,
+  getComponentSpec,
   type CircuitComponent,
   type CircuitComponentType,
   type CircuitState,
@@ -78,6 +81,19 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       return { ok: false, error: `電路元件「${id}」標籤格式無效` };
     }
 
+    if (
+      item.scopeChannels !== undefined &&
+      (typeof item.scopeChannels !== 'number' ||
+        !Number.isInteger(item.scopeChannels) ||
+        item.scopeChannels < SCOPE_MIN_CHANNELS ||
+        item.scopeChannels > SCOPE_MAX_CHANNELS)
+    ) {
+      return {
+        ok: false,
+        error: `示波器「${id}」通道數必須為 ${SCOPE_MIN_CHANNELS}–${SCOPE_MAX_CHANNELS} 的整數`,
+      };
+    }
+
     const sensorNumFields = [
       'distanceCm',
       'hallValue',
@@ -110,6 +126,9 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
       ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),
       ...(item.label !== undefined ? { label: item.label } : {}),
+      ...(type === 'oscilloscope' && item.scopeChannels !== undefined
+        ? { scopeChannels: item.scopeChannels as number }
+        : {}),
       ...sensorProps,
     };
     components.push(sanitized);
@@ -152,8 +171,8 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
     if (!fromComp || !toComp) {
       return { ok: false, error: `接線「${id}」參照了不存在的元件` };
     }
-    const fromHasPin = COMPONENT_SPECS[fromComp.type].pins.some((p) => p.id === fromPinId);
-    const toHasPin = COMPONENT_SPECS[toComp.type].pins.some((p) => p.id === toPinId);
+    const fromHasPin = getComponentSpec(fromComp).pins.some((p) => p.id === fromPinId);
+    const toHasPin = getComponentSpec(toComp).pins.some((p) => p.id === toPinId);
     if (!fromHasPin || !toHasPin) {
       return { ok: false, error: `接線「${id}」參照了不存在的腳位` };
     }
