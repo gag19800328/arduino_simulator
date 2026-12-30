@@ -114,7 +114,6 @@ export const scratchZelosTheme = Blockly.Theme.defineTheme('scratchZelosArduino'
 export function applyTraditionalChineseMessages(): void {
   Object.assign(Blockly.Msg, {
     // Context menu
-    DUPLICATE_BLOCK: '複製積木',
     DELETE_BLOCK: '刪除積木',
     DELETE_X_BLOCKS: '刪除 %1 個積木',
     DELETE_ALL_BLOCKS: '確定要刪除全部 %1 個積木嗎？',

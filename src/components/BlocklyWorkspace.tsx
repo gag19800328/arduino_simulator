@@ -13,6 +13,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { registerArduinoBlocks } from '../blocks/arduinoBlocks';
+import { registerDuplicateMenuItems } from '../blocks/duplicateBlocks';
 import { scratchZelosTheme } from '../blocks/scratchTheme';
 import { ARDUINO_TOOLBOX } from '../blocks/toolbox';
 import {
@@ -244,6 +245,7 @@ export const BlocklyWorkspace = React.forwardRef<
     if (!host) return;
 
     registerArduinoBlocks();
+    registerDuplicateMenuItems();
 
     const workspace = Blockly.inject(host, {
       toolbox: ARDUINO_TOOLBOX,
