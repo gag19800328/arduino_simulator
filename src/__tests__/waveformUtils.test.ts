@@ -9,6 +9,7 @@ import {
   DEFAULT_WAVEFORM_VIEWPORT,
   MAX_WAVEFORM_ZOOM,
   MIN_WAVEFORM_ZOOM,
+  buildHoldPolyline,
   collectWaveformChannels,
   computeNumericRange,
   computeSampleXPositions,
@@ -181,5 +182,22 @@ describe('waveformUtils', () => {
 
     expect(zoomCircuitViewport(DEFAULT_CIRCUIT_VIEWPORT, 0, 0, 10).zoom).toBe(MAX_CIRCUIT_ZOOM);
     expect(zoomCircuitViewport(DEFAULT_CIRCUIT_VIEWPORT, 0, 0, 0.01).zoom).toBe(MIN_CIRCUIT_ZOOM);
+  });
+});
+
+describe('buildHoldPolyline', () => {
+  it('holds each value until the next sample so edges are vertical, never ramps', () => {
+    const pts = buildHoldPolyline([0, 10, 20, 30], [0, 5, undefined, 10], (v) => 100 - v);
+    expect(pts).toEqual([
+      { x: 0, y: 100 },
+      { x: 10, y: 100 },
+      { x: 10, y: 95 },
+      { x: 30, y: 95 },
+      { x: 30, y: 90 },
+    ]);
+    for (let i = 1; i < pts.length; i++) {
+      expect(pts[i].x === pts[i - 1].x || pts[i].y === pts[i - 1].y).toBe(true);
+    }
+    expect(buildHoldPolyline([], [], (v) => v)).toEqual([]);
   });
 });

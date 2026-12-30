@@ -243,6 +243,34 @@ export function computeSampleXPositions(
 }
 
 /**
+ * Sample-and-hold polyline for a numeric channel: each value is held until the next
+ * sample, then jumps vertically (pin levels and variables change instantly, never ramp).
+ * Samples without a numeric value are skipped; the previous value keeps being held.
+ */
+export function buildHoldPolyline(
+  xPositions: number[],
+  values: Array<number | undefined>,
+  yForValue: (value: number) => number,
+): Array<{ x: number; y: number }> {
+  const points: Array<{ x: number; y: number }> = [];
+  let prevY: number | null = null;
+  for (let i = 0; i < values.length; i++) {
+    const val = values[i];
+    if (typeof val !== 'number') continue;
+    const x = xPositions[i];
+    const y = yForValue(val);
+    if (prevY === null) {
+      points.push({ x, y });
+    } else {
+      points.push({ x, y: prevY });
+      if (y !== prevY) points.push({ x, y });
+    }
+    prevY = y;
+  }
+  return points;
+}
+
+/**
  * Finds the index of the sample whose rendered X coordinate is closest to targetX.
  */
 export function findNearestSampleIndex(xPositions: number[], targetX: number): number {

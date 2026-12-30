@@ -1,5 +1,6 @@
 import {
   DEFAULT_WAVEFORM_VIEWPORT,
+  buildHoldPolyline,
   computeNumericRange,
   computeSampleXPositions,
   type WaveformAxisMode,
@@ -200,19 +201,12 @@ export function renderWaveformCanvas({
       for (const ch of numericChannels) {
         const color = getChannelColor(ch);
         ctx.beginPath();
-        let started = false;
-        for (let i = 0; i < count; i++) {
-          const val = samples[i].values[ch.id];
-          if (typeof val !== 'number') continue;
-          const x = xPositions[i];
-          const y = yForVal(val);
-          if (!started) {
-            ctx.moveTo(x, y);
-            started = true;
-          } else {
-            ctx.lineTo(x, y);
-          }
-        }
+        const points = buildHoldPolyline(
+          xPositions,
+          samples.map((sample) => sample.values[ch.id]),
+          yForVal,
+        );
+        points.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.2;
         ctx.stroke();
