@@ -1,11 +1,17 @@
 import {
   DEFAULT_WAVEFORM_VIEWPORT,
+  WAVEFORM_TIME_DIVS,
   buildHoldPolyline,
+  buildLogicSegments,
   computeNumericRange,
   computeSampleXPositions,
-  type WaveformAxisMode,
+  findHeldSampleIndex,
+  formatWaveformTime,
+  getPwmChannelFrequencyHz,
+  type LogicSegment,
   type WaveformChannel,
   type WaveformSample,
+  type WaveformTimeWindow,
   type WaveformViewport,
 } from '../../utils/waveformUtils';
 
@@ -14,34 +20,88 @@ export interface RenderWaveformOptions {
   width: number;
   height: number;
   samples: WaveformSample[];
-  axisMode: WaveformAxisMode;
+  /** Time mode when set; otherwise samples are drawn as evenly spaced steps through `viewport`. */
+  timeWindow: WaveformTimeWindow | null;
   viewport?: WaveformViewport;
   activeChannels: WaveformChannel[];
   digitalChannels: WaveformChannel[];
   numericChannels: WaveformChannel[];
   getChannelColor: (ch: WaveformChannel) => string;
-  hoverIdx: number | null;
+  hoverX: number | null;
 }
 
 export const WAVEFORM_PAD_LEFT = 58;
 export const WAVEFORM_PAD_RIGHT = 14;
 
+/** X position of an absolute time, kept near the plot so extreme zoom never yields huge coordinates. */
+function timeToX(tMs: number, window: WaveformTimeWindow, padLeft: number, plotW: number): number {
+  const x = padLeft + ((tMs - window.startMs) / window.spanMs) * plotW;
+  return Math.max(padLeft - 10, Math.min(padLeft + plotW + 10, x));
+}
+
+/** Square wave for one logic lane, with a shaded band where PWM cycles are denser than the pixels. */
+function drawLogicSegments(
+  ctx: CanvasRenderingContext2D,
+  segments: LogicSegment[],
+  toX: (tMs: number) => number,
+  yHigh: number,
+  yLow: number,
+  color: string,
+): void {
+  let prevY: number | null = null;
+  let prevEnd = Number.NaN;
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = color;
+  for (const seg of segments) {
+    const x0 = toX(seg.startMs);
+    const x1 = toX(seg.endMs);
+    if (seg.level === 'band') {
+      const yAvg = yLow - seg.duty * (yLow - yHigh);
+      ctx.fillStyle = `${color}40`;
+      ctx.fillRect(x0, yHigh, x1 - x0, yLow - yHigh);
+      ctx.fillStyle = `${color}40`;
+      ctx.fillRect(x0, yAvg, x1 - x0, yLow - yAvg);
+      ctx.fillStyle = color;
+      ctx.fillRect(x0, yAvg - 1, Math.max(1, x1 - x0), 2);
+      prevY = null;
+    } else {
+      const y = seg.level === 1 ? yHigh : yLow;
+      ctx.beginPath();
+      if (prevY !== null && prevEnd === seg.startMs) {
+        ctx.moveTo(x0, prevY);
+        ctx.lineTo(x0, y);
+      } else {
+        ctx.moveTo(x0, y);
+      }
+      ctx.lineTo(x1, y);
+      ctx.stroke();
+      if (seg.level === 1) {
+        ctx.fillStyle = `${color}24`;
+        ctx.fillRect(x0, yHigh, x1 - x0, yLow - yHigh);
+      }
+      prevY = y;
+    }
+    prevEnd = seg.endMs;
+  }
+}
+
 /**
  * High-DPI oscilloscope & logic analyzer Canvas renderer.
- * Supports both equal-spaced Step mode and real virtualMillis Time mode.
+ * Step mode plots recorded values at equal spacing; Time mode plots a time/div window in which
+ * PWM pins appear as their real square wave.
  */
 export function renderWaveformCanvas({
   canvas,
   width: W,
   height: H,
   samples,
-  axisMode,
+  timeWindow,
   viewport = DEFAULT_WAVEFORM_VIEWPORT,
   activeChannels,
   digitalChannels,
   numericChannels,
   getChannelColor,
-  hoverIdx,
+  hoverX,
 }: RenderWaveformOptions): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -71,7 +131,7 @@ export function renderWaveformCanvas({
   }
 
   // Vertical gridlines
-  const vDivs = 6;
+  const vDivs = timeWindow ? WAVEFORM_TIME_DIVS : 6;
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
   ctx.lineWidth = 1;
   ctx.setLineDash([3, 4]);
@@ -89,7 +149,10 @@ export function renderWaveformCanvas({
   const gapBetween = hasDigital && hasNumeric ? 14 : 0;
   const digitalAreaH = hasDigital
     ? hasNumeric
-      ? Math.min(Math.max(54, digitalChannels.length * 46), Math.floor(plotH * 0.48))
+      ? Math.min(
+          Math.max(54, digitalChannels.length * (timeWindow ? 96 : 46)),
+          Math.floor(plotH * (timeWindow ? 0.6 : 0.48)),
+        )
       : plotH
     : 0;
   const numericAreaTop = padTop + digitalAreaH + gapBetween;
@@ -97,7 +160,10 @@ export function renderWaveformCanvas({
 
   const count = samples.length;
   const viewSpan = Math.max(1e-6, viewport.end - viewport.start);
-  const xPositions = computeSampleXPositions(samples, axisMode, padLeft, plotW, viewport);
+  const toX = (tMs: number) => (timeWindow ? timeToX(tMs, timeWindow, padLeft, plotW) : 0);
+  const xPositions = timeWindow
+    ? samples.map((s) => toX(s.millis))
+    : computeSampleXPositions(samples, padLeft, plotW, viewport);
 
   // 1. Digital Logic Analyzer Lanes
   if (hasDigital) {
@@ -106,7 +172,7 @@ export function renderWaveformCanvas({
       const color = getChannelColor(ch);
       const top = padTop + laneIdx * laneH + 6;
       const bottom = padTop + (laneIdx + 1) * laneH - 6;
-      const yHigh = top + 4;
+      const yHigh = top + (timeWindow ? 12 : 4);
       const yLow = Math.max(yHigh + 10, bottom - 2);
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
@@ -130,10 +196,38 @@ export function renderWaveformCanvas({
 
       if (count === 0) return;
 
+      const heldIdx = timeWindow ? findHeldSampleIndex(samples, timeWindow.startMs + timeWindow.spanMs) : -1;
+      const held = samples[heldIdx];
+
       ctx.save();
       ctx.beginPath();
       ctx.rect(padLeft, padTop, plotW, plotH);
       ctx.clip();
+
+      if (timeWindow) {
+        const minCycleMs = (timeWindow.spanMs / plotW) * 4;
+        drawLogicSegments(
+          ctx,
+          buildLogicSegments(samples, ch.id, timeWindow, minCycleMs),
+          toX,
+          yHigh,
+          yLow,
+          color,
+        );
+        if (held?.pwmChannels?.includes(ch.id)) {
+          const value = held.values[ch.id] ?? 0;
+          ctx.fillStyle = color;
+          ctx.font = 'bold 10px Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText(
+            `PWM ${getPwmChannelFrequencyHz(ch.id)} Hz · ${value}/255（${Math.round((value / 255) * 100)}%）`,
+            padLeft + plotW - 6,
+            yHigh - 4,
+          );
+        }
+        ctx.restore();
+        return;
+      }
 
       ctx.beginPath();
       let prevY = (samples[0].values[ch.id] ?? 0) > 0 ? yHigh : yLow;
@@ -162,8 +256,14 @@ export function renderWaveformCanvas({
 
   // 2. Analog / Variable Scope
   if (hasNumeric) {
+    const visible = timeWindow
+      ? samples.slice(
+          Math.max(0, findHeldSampleIndex(samples, timeWindow.startMs)),
+          findHeldSampleIndex(samples, timeWindow.startMs + timeWindow.spanMs) + 1,
+        )
+      : samples;
     const range = computeNumericRange(
-      samples,
+      visible,
       numericChannels.map((c) => c.id),
     );
     const yForVal = (val: number): number => {
@@ -211,7 +311,7 @@ export function renderWaveformCanvas({
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        if (count <= 60 || viewSpan <= 0.5) {
+        if (!timeWindow && (count <= 60 || viewSpan <= 0.5)) {
           ctx.fillStyle = color;
           for (let i = 0; i < count; i++) {
             const val = samples[i].values[ch.id];
@@ -232,17 +332,15 @@ export function renderWaveformCanvas({
   ctx.fillStyle = '#64748b';
   ctx.font = '10px Consolas, monospace';
   if (count > 0) {
-    const first = samples[0];
-    const last = samples[count - 1];
-    if (axisMode === 'time' && last.millis > first.millis) {
-      const span = last.millis - first.millis;
-      for (let i = 0; i <= 4; i++) {
-        const tx = padLeft + (plotW * i) / 4;
-        const u = viewport.start + (viewSpan * i) / 4;
-        const ms = Math.round(first.millis + span * u);
-        if (ms < 0) continue;
-        ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
-        ctx.fillText(`${ms}ms`, tx, H - 6);
+    if (timeWindow) {
+      const perDiv = timeWindow.spanMs / WAVEFORM_TIME_DIVS;
+      for (let i = 0; i <= WAVEFORM_TIME_DIVS; i += 2) {
+        ctx.textAlign = i === 0 ? 'left' : i === WAVEFORM_TIME_DIVS ? 'right' : 'center';
+        ctx.fillText(
+          formatWaveformTime(timeWindow.startMs + i * perDiv, perDiv),
+          padLeft + (plotW * i) / WAVEFORM_TIME_DIVS,
+          H - 6,
+        );
       }
     } else {
       const clampedStart = Math.max(0, Math.min(1, viewport.start));
@@ -262,8 +360,8 @@ export function renderWaveformCanvas({
   }
 
   // 4. Hover crosshair
-  if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < count) {
-    const hx = xPositions[hoverIdx];
+  if (hoverX !== null && count > 0) {
+    const hx = hoverX;
     if (hx >= padLeft && hx <= padLeft + plotW) {
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
       ctx.lineWidth = 1;

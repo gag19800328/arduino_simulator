@@ -14,11 +14,19 @@ import {
 import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerator';
 import type { SimSnapshot } from '../simulator/simTypes';
 import {
+  DEFAULT_WAVEFORM_TIME_PER_DIV_MS,
   DEFAULT_WAVEFORM_VIEWPORT,
+  WAVEFORM_TIME_DIVS,
+  WAVEFORM_TIME_PER_DIV_MS,
   collectWaveformChannels,
   computeSampleXPositions,
+  computeWaveformTimeWindow,
+  findHeldSampleIndex,
   findNearestSampleIndex,
+  formatWaveformTime,
+  formatWaveformTimePerDiv,
   getWaveformZoom,
+  isPwmChannel,
   panWaveformViewport,
   zoomWaveformViewport,
   type WaveformAxisMode,
@@ -86,11 +94,14 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const [frozenSamples, setFrozenSamples] = useState<WaveformSample[] | null>(null);
   const [windowPoints, setWindowPoints] = useState<number>(120);
   const [axisMode, setAxisMode] = useState<WaveformAxisMode>('time');
+  const [timePerDivMs, setTimePerDivMs] = useState<number>(DEFAULT_WAVEFORM_TIME_PER_DIV_MS);
+  // Left edge of the time window once the user pans; null follows the newest data.
+  const [timeStartMs, setTimeStartMs] = useState<number | null>(null);
   const [viewport, setViewport] = useState<WaveformViewport>(DEFAULT_WAVEFORM_VIEWPORT);
   const [isPanning, setIsPanning] = useState(false);
   const [customColors, setCustomColors] = useState<Record<string, string>>(loadSavedColors);
   const [enabledMap, setEnabledMap] = useState<Record<string, boolean>>({});
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverX, setHoverX] = useState<number | null>(null);
   const [showVarsPanel, setShowVarsPanel] = useState<boolean>(true);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -100,6 +111,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
   const panRef = useRef<{
     startClientX: number;
     origViewport: WaveformViewport;
+    origTimeStartMs: number | null;
     plotW: number;
   } | null>(null);
 
@@ -178,7 +190,11 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       const pr = panRef.current;
       if (pr) {
         const deltaPlotRatio = (e.clientX - pr.startClientX) / pr.plotW;
-        setViewport(panWaveformViewport(pr.origViewport, deltaPlotRatio));
+        if (pr.origTimeStartMs !== null) {
+          setTimeStartMs(pr.origTimeStartMs - deltaPlotRatio * timePerDivMs * WAVEFORM_TIME_DIVS);
+        } else {
+          setViewport(panWaveformViewport(pr.origViewport, deltaPlotRatio));
+        }
       }
     };
 
@@ -195,9 +211,9 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [active]);
+  }, [active, timePerDivMs]);
 
-  // Mouse wheel focal zoom (non-passive so scrolling stays inside the waveform plot)
+  // Mouse wheel: time/div in time mode, focal zoom in step mode (non-passive so scrolling stays inside the waveform plot)
   useEffect(() => {
     if (!active) return;
     const wrap = canvasWrapRef.current;
@@ -209,12 +225,28 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       const rect = canvas.getBoundingClientRect();
       const plotW = Math.max(40, rect.width - WAVEFORM_PAD_LEFT - WAVEFORM_PAD_RIGHT);
       const anchorRatio = (e.clientX - rect.left - WAVEFORM_PAD_LEFT) / plotW;
+      if (axisMode === 'time') {
+        const idx = WAVEFORM_TIME_PER_DIV_MS.findIndex((ms) => ms === timePerDivMs);
+        const next =
+          WAVEFORM_TIME_PER_DIV_MS[
+            Math.max(0, Math.min(WAVEFORM_TIME_PER_DIV_MS.length - 1, idx + (e.deltaY < 0 ? -1 : 1)))
+          ];
+        if (next === timePerDivMs) return;
+        // Once panned, keep the time under the cursor in place.
+        setTimeStartMs((start) =>
+          start === null
+            ? null
+            : start + anchorRatio * (timePerDivMs - next) * WAVEFORM_TIME_DIVS,
+        );
+        setTimePerDivMs(next);
+        return;
+      }
       const zoomFactor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
       setViewport((prev) => zoomWaveformViewport(prev, anchorRatio, zoomFactor));
     };
     wrap.addEventListener('wheel', handleWheel, { passive: false });
     return () => wrap.removeEventListener('wheel', handleWheel);
-  }, [active]);
+  }, [active, axisMode, timePerDivMs]);
 
   // Track canvas container size
   useEffect(() => {
@@ -235,21 +267,46 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
 
   const activeSamples = useMemo(() => {
     const src = frozen && frozenSamples ? frozenSamples : simulator.waveformSamples;
+    if (axisMode === 'time') return src;
     return src.length > windowPoints ? src.slice(src.length - windowPoints) : src;
-  }, [frozen, frozenSamples, simulator.waveformSamples, windowPoints]);
+  }, [frozen, frozenSamples, simulator.waveformSamples, windowPoints, axisMode]);
 
   const activeChannels = useMemo(
     () => channels.filter((ch) => enabledMap[ch.id] !== false),
     [channels, enabledMap],
   );
-  const digitalChannels = useMemo(
-    () => activeChannels.filter((ch) => ch.kind === 'digital'),
-    [activeChannels],
-  );
-  const numericChannels = useMemo(
-    () => activeChannels.filter((ch) => ch.kind !== 'digital'),
-    [activeChannels],
-  );
+  // PWM pins are drawn as a real square wave in time mode and as their 0..255 value in step mode.
+  const isLogicChannel = (ch: WaveformChannel): boolean =>
+    ch.kind === 'digital' || (axisMode === 'time' && isPwmChannel(activeSamples, ch.id));
+  const digitalChannels = activeChannels.filter(isLogicChannel);
+  const numericChannels = activeChannels.filter((ch) => !isLogicChannel(ch));
+
+  const timeWindow =
+    axisMode === 'time'
+      ? computeWaveformTimeWindow(
+          activeSamples,
+          timePerDivMs,
+          timeStartMs,
+          digitalChannels.filter((ch) => ch.kind !== 'digital').map((ch) => ch.id),
+        )
+      : null;
+
+  // Sample under the cursor: the held one in time mode, the nearest one in step mode.
+  const hover = (() => {
+    if (hoverX === null || activeSamples.length === 0) return null;
+    const plotW = Math.max(40, canvasBox.w - WAVEFORM_PAD_LEFT - WAVEFORM_PAD_RIGHT);
+    if (hoverX < WAVEFORM_PAD_LEFT || hoverX > WAVEFORM_PAD_LEFT + plotW) return null;
+    if (timeWindow) {
+      const tMs = timeWindow.startMs + ((hoverX - WAVEFORM_PAD_LEFT) / plotW) * timeWindow.spanMs;
+      const lastMs = activeSamples[activeSamples.length - 1].millis;
+      const idx = tMs > lastMs ? -1 : findHeldSampleIndex(activeSamples, tMs);
+      return idx < 0 ? null : { idx, x: hoverX, tMs };
+    }
+    const xs = computeSampleXPositions(activeSamples, WAVEFORM_PAD_LEFT, plotW, viewport);
+    const idx = findNearestSampleIndex(xs, hoverX);
+    if (xs[idx] < WAVEFORM_PAD_LEFT - 2 || xs[idx] > WAVEFORM_PAD_LEFT + plotW + 2) return null;
+    return { idx, x: xs[idx], tMs: activeSamples[idx].millis };
+  })();
 
   // Render high-DPI program-execution waveform Canvas via extracted renderer
   useEffect(() => {
@@ -261,37 +318,40 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       width: canvasBox.w,
       height: canvasBox.h,
       samples: activeSamples,
-      axisMode,
+      timeWindow,
       viewport,
       activeChannels,
       digitalChannels,
       numericChannels,
       getChannelColor,
-      hoverIdx,
+      hoverX: hover?.x ?? null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     active,
     canvasBox,
     activeChannels,
-    digitalChannels,
-    numericChannels,
     activeSamples,
     axisMode,
+    timePerDivMs,
+    timeStartMs,
     viewport,
     customColors,
-    hoverIdx,
+    hoverX,
   ]);
 
   const latestSample = activeSamples.length > 0 ? activeSamples[activeSamples.length - 1] : null;
-  const hoveredSample =
-    hoverIdx !== null && hoverIdx >= 0 && hoverIdx < activeSamples.length
-      ? activeSamples[hoverIdx]
-      : null;
+  const hoveredSample = hover ? activeSamples[hover.idx] : null;
 
   const zoomPercent = Math.round(getWaveformZoom(viewport) * 100);
   const isDefaultViewport =
-    Math.abs(viewport.start) < 1e-4 && Math.abs(viewport.end - 1) < 1e-4;
+    axisMode === 'time'
+      ? timeStartMs === null
+      : Math.abs(viewport.start) < 1e-4 && Math.abs(viewport.end - 1) < 1e-4;
+  const resetView = () => {
+    setViewport(DEFAULT_WAVEFORM_VIEWPORT);
+    setTimeStartMs(null);
+  };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
@@ -301,42 +361,16 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
     panRef.current = {
       startClientX: e.clientX,
       origViewport: viewport,
+      origTimeStartMs: timeWindow?.startMs ?? null,
       plotW,
     };
     setIsPanning(true);
-    setHoverIdx(null);
+    setHoverX(null);
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (isPanning || panRef.current) return;
-    if (activeSamples.length === 0) {
-      setHoverIdx(null);
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const plotW = Math.max(40, rect.width - WAVEFORM_PAD_LEFT - WAVEFORM_PAD_RIGHT);
-    const cursorX = e.clientX - rect.left;
-    if (cursorX < WAVEFORM_PAD_LEFT || cursorX > WAVEFORM_PAD_LEFT + plotW) {
-      setHoverIdx(null);
-      return;
-    }
-    const xPositions = computeSampleXPositions(
-      activeSamples,
-      axisMode,
-      WAVEFORM_PAD_LEFT,
-      plotW,
-      viewport,
-    );
-    const idx = findNearestSampleIndex(xPositions, cursorX);
-    if (
-      idx >= 0 &&
-      xPositions[idx] >= WAVEFORM_PAD_LEFT - 2 &&
-      xPositions[idx] <= WAVEFORM_PAD_LEFT + plotW + 2
-    ) {
-      setHoverIdx(idx);
-    } else {
-      setHoverIdx(null);
-    }
+    setHoverX(e.clientX - e.currentTarget.getBoundingClientRect().left);
   };
 
   const renderChannelPill = (ch: WaveformChannel) => {
@@ -451,7 +485,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
               className={`waveform-axis-btn ${axisMode === 'step' ? 'active' : ''}`}
               aria-pressed={axisMode === 'step'}
               onClick={() => setAxisMode('step')}
-              title="步驟模式：每個積木取樣等距排列，方便觀察執行順序"
+              title="步驟模式：每個積木取樣等距排列，PWM 與變數以數值呈現"
             >
               步驟
             </button>
@@ -460,33 +494,53 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
               className={`waveform-axis-btn ${axisMode === 'time' ? 'active' : ''}`}
               aria-pressed={axisMode === 'time'}
               onClick={() => setAxisMode('time')}
-              title="時間模式：依真實模擬毫秒數比例繪製，可觀察 delay 週期與工作週期"
+              title="時間模式：依時間刻度（time/div）繪製，PWM 以實際方波呈現"
             >
               時間
             </button>
           </div>
 
-          <select
-            className="waveform-points-select"
-            value={windowPoints}
-            onChange={(e) => setWindowPoints(Number(e.target.value))}
-            aria-label="顯示步數範圍"
-            title="顯示步數範圍"
-          >
-            <option value={50}>50 步</option>
-            <option value={120}>120 步</option>
-            <option value={300}>300 步</option>
-          </select>
+          {axisMode === 'time' ? (
+            <select
+              className="waveform-points-select"
+              value={timePerDivMs}
+              onChange={(e) => setTimePerDivMs(Number(e.target.value))}
+              aria-label="時間刻度"
+              title="時間刻度（畫面橫向共 10 格）"
+            >
+              {WAVEFORM_TIME_PER_DIV_MS.map((ms) => (
+                <option key={ms} value={ms}>
+                  {formatWaveformTimePerDiv(ms)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              className="waveform-points-select"
+              value={windowPoints}
+              onChange={(e) => setWindowPoints(Number(e.target.value))}
+              aria-label="顯示步數範圍"
+              title="顯示步數範圍"
+            >
+              <option value={50}>50 步</option>
+              <option value={120}>120 步</option>
+              <option value={300}>300 步</option>
+            </select>
+          )}
 
           <button
             type="button"
             className={`waveform-zoom-btn ${!isDefaultViewport ? 'zoomed' : ''}`}
-            onClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
-            title="滾輪縮放波形、左鍵拖曳平移，點擊重置視角"
+            onClick={resetView}
+            title={
+              axisMode === 'time'
+                ? '滾輪切換時間刻度、左鍵拖曳平移，點擊回到最新波形'
+                : '滾輪縮放波形、左鍵拖曳平移，點擊重置視角'
+            }
             aria-label="重置波形縮放與焦點"
           >
             <RotateCcw size={11} />
-            <span>{zoomPercent}%</span>
+            <span>{axisMode === 'time' ? (timeStartMs === null ? '最新' : '回到最新') : `${zoomPercent}%`}</span>
           </button>
 
           <button
@@ -519,7 +573,7 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
             onClick={() => {
               simulator.clearWaveform();
               setFrozenSamples(null);
-              setViewport(DEFAULT_WAVEFORM_VIEWPORT);
+              resetView();
             }}
             title="清除波形紀錄"
             aria-label="清除波形紀錄"
@@ -581,13 +635,14 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
             className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
             onMouseDown={handleCanvasMouseDown}
             onMouseMove={handleCanvasMouseMove}
-            onMouseLeave={() => setHoverIdx(null)}
-            onDoubleClick={() => setViewport(DEFAULT_WAVEFORM_VIEWPORT)}
+            onMouseLeave={() => setHoverX(null)}
+            onDoubleClick={resetView}
           />
-          {hoveredSample && (
+          {hover && hoveredSample && (
             <div className="waveform-tooltip">
               <div className="waveform-tooltip-head">
-                第 {hoveredSample.step} 步 · {hoveredSample.millis} ms
+                第 {hoveredSample.step} 步 ·{' '}
+                {timeWindow ? formatWaveformTime(hover.tMs, timePerDivMs) : `${hoveredSample.millis} ms`}
               </div>
               {activeChannels.map((ch) => {
                 const v = hoveredSample.values[ch.id];

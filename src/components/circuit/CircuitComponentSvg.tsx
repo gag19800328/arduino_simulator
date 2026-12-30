@@ -15,6 +15,7 @@ import {
   type WireEndpoint,
 } from '../../circuit/circuitTypes';
 import type { SimBoard5016BState } from '../../simulator/simTypes';
+import { BreadboardSvg } from './BreadboardSvg';
 import { Board5016BComponentSvg } from './Board5016BComponentSvg';
 import { dsoChannelColor } from './oscilloscopeRenderer';
 
@@ -35,6 +36,7 @@ interface CircuitComponentSvgProps {
   hoveredPin: HoveredPinInfo | null;
   onSelectAndStartDrag: (e: React.MouseEvent, comp: CircuitComponent) => void;
   onPinClick: (e: React.MouseEvent, componentId: string, pinId: string) => void;
+  onPinMouseDown: (e: React.MouseEvent, componentId: string, pinId: string) => void;
   onHoverPin: (info: HoveredPinInfo | null) => void;
   onToggleButton: (e: React.MouseEvent, compId: string) => void;
   onButtonPressStart: (e: React.MouseEvent, compId: string) => void;
@@ -52,6 +54,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   hoveredPin,
   onSelectAndStartDrag,
   onPinClick,
+  onPinMouseDown,
   onHoverPin,
   onToggleButton,
   onButtonPressStart,
@@ -61,41 +64,14 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   const spec = getComponentSpec(comp);
   if (!spec) return null;
 
-  const pinNodes = spec.pins.map((pin) => {
+  // The breadboard draws its own (memoized) holes.
+  const pinNodes = (comp.type === 'breadboard' ? [] : spec.pins).map((pin) => {
     const isPending =
       pendingWireFrom?.componentId === comp.id && pendingWireFrom.pinId === pin.id;
-    const isSameBbGroup =
-      Boolean(pin.breadboardGroup) &&
-      hoveredPin?.componentId === comp.id &&
-      hoveredPin.breadboardGroup === pin.breadboardGroup;
     const isHovered = hoveredPin?.componentId === comp.id && hoveredPin.pinId === pin.id;
-
-    const r =
-      comp.type === 'breadboard'
-        ? isPending || isHovered
-          ? 5.2
-          : 3.6
-        : isPending || isHovered
-          ? 6
-          : 4.5;
-
-    const fill = isPending
-      ? '#facc15'
-      : isSameBbGroup
-        ? '#22c55e'
-        : comp.type === 'breadboard'
-          ? '#0f172a'
-          : '#f8fafc';
-
-    const stroke = isPending
-      ? '#ffffff'
-      : isSameBbGroup
-        ? '#86efac'
-        : isHovered
-          ? '#38bdf8'
-          : comp.type === 'breadboard'
-            ? '#64748b'
-            : '#0f172a';
+    const r = isPending || isHovered ? 6 : 4.5;
+    const fill = isPending ? '#facc15' : '#f8fafc';
+    const stroke = isPending ? '#ffffff' : isHovered ? '#38bdf8' : '#0f172a';
 
     return (
       <circle
@@ -105,11 +81,11 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         r={r}
         fill={fill}
         stroke={stroke}
-        strokeWidth={isPending || isHovered || isSameBbGroup ? 2 : 1.2}
+        strokeWidth={isPending || isHovered ? 2 : 1.2}
         className="circuit-pin-dot"
         data-comp-id={comp.id}
         data-pin-id={pin.id}
-        onMouseDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => onPinMouseDown(e, comp.id, pin.id)}
         onClick={(e) => onPinClick(e, comp.id, pin.id)}
         onMouseEnter={() =>
           onHoverPin({
@@ -157,8 +133,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           ATmega328P
         </text>
         <rect x={70} y={6} width={104} height={16} rx={2} fill="#0f172a" />
-        <rect x={178} y={6} width={118} height={16} rx={2} fill="#0f172a" />
-        <rect x={110} y={188} width={58} height={16} rx={2} fill="#0f172a" />
+        <rect x={182} y={6} width={114} height={16} rx={2} fill="#0f172a" />
+        <rect x={112} y={188} width={58} height={16} rx={2} fill="#0f172a" />
         <rect x={196} y={188} width={86} height={16} rx={2} fill="#0f172a" />
         {spec.pins
           .filter((p) => p.y < 100)
@@ -220,7 +196,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           x={10}
           y={4}
           width={228}
-          height={88}
+          height={86}
           rx={6}
           fill="#007c82"
           stroke={isSelected ? '#38bdf8' : '#004e52'}
@@ -228,7 +204,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         />
         <rect x={0} y={30} width={28} height={36} rx={3} fill="#cbd5e1" stroke="#475569" strokeWidth={1.5} />
         <rect x={30} y={6} width={198} height={12} rx={2} fill="#0f172a" />
-        <rect x={30} y={78} width={170} height={12} rx={2} fill="#0f172a" />
+        <rect x={30} y={76} width={170} height={12} rx={2} fill="#0f172a" />
         <rect
           x={100}
           y={34}
@@ -274,7 +250,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
             <text
               key={`lbl-${p.id}`}
               x={p.x}
-              y={73}
+              y={71}
               fill="#f1f5f9"
               fontSize={6.5}
               fontWeight={700}
@@ -288,40 +264,25 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
     );
   } else if (comp.type === 'breadboard') {
     body = (
-      <g>
-        <rect
-          x={0}
-          y={0}
-          width={spec.width}
-          height={spec.height}
-          rx={8}
-          fill="#f8fafc"
-          stroke={isSelected ? '#38bdf8' : '#cbd5e1'}
-          strokeWidth={isSelected ? 3 : 2}
-        />
-        <line x1={22} y1={10} x2={298} y2={10} stroke="#ef4444" strokeWidth={2} />
-        <line x1={22} y1={34} x2={298} y2={34} stroke="#3b82f6" strokeWidth={2} />
-        <line x1={22} y1={152} x2={298} y2={152} stroke="#ef4444" strokeWidth={2} />
-        <line x1={22} y1={176} x2={298} y2={176} stroke="#3b82f6" strokeWidth={2} />
-        <text x={11} y={20} fill="#ef4444" fontSize={12} fontWeight={800}>+</text>
-        <text x={12} y={32} fill="#3b82f6" fontSize={12} fontWeight={800}>-</text>
-        <text x={11} y={162} fill="#ef4444" fontSize={12} fontWeight={800}>+</text>
-        <text x={12} y={174} fill="#3b82f6" fontSize={12} fontWeight={800}>-</text>
-        <rect x={14} y={91} width={292} height={7} rx={2} fill="#e2e8f0" />
-        {Array.from({ length: 15 }).map((_, c) => (
-          <text
-            key={`c-${c}`}
-            x={34 + c * 18}
-            y={149}
-            fill="#64748b"
-            fontSize={7}
-            textAnchor="middle"
-            fontFamily="monospace"
-          >
-            {c + 1}
-          </text>
-        ))}
-      </g>
+      <BreadboardSvg
+        comp={comp}
+        isSelected={isSelected}
+        pendingPinId={pendingWireFrom?.componentId === comp.id ? pendingWireFrom.pinId : null}
+        hoveredPinId={hoveredPin?.componentId === comp.id ? hoveredPin.pinId : null}
+        hoveredGroup={hoveredPin?.componentId === comp.id ? hoveredPin.breadboardGroup ?? null : null}
+        onPinMouseDown={(e, pinId) => onPinMouseDown(e, comp.id, pinId)}
+        onPinClick={(e, pinId) => onPinClick(e, comp.id, pinId)}
+        onHoverPin={(pin) =>
+          onHoverPin(
+            pin && {
+              componentId: comp.id,
+              pinId: pin.id,
+              label: `${spec.name} · ${pin.label}`,
+              breadboardGroup: pin.breadboardGroup,
+            },
+          )
+        }
+      />
     );
   } else if (comp.type === 'resistor') {
     const ohms = comp.resistance ?? 220;
@@ -385,7 +346,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
             getPotWiperResistance(comp),
           )}（選取後游標停在元件上滾動滑鼠滾輪轉動，向上為順時針）`}
         </title>
-        {[12, 30, 48].map((x) => (
+        {spec.pins.map(({ x }) => (
           <line key={x} x1={x} y1={46} x2={x} y2={60} stroke="#cbd5e1" strokeWidth={3} />
         ))}
         <rect
@@ -410,7 +371,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         {['1', '2', '3'].map((n, i) => (
           <text
             key={n}
-            x={12 + i * 18}
+            x={spec.pins[i].x}
             y={46}
             fill="#dbeafe"
             fontSize={7}
@@ -493,22 +454,22 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
     body = (
       <g>
         <rect x={2} y={9} width={10} height={6} fill="#cbd5e1" />
-        <rect x={40} y={9} width={10} height={6} fill="#cbd5e1" />
+        <rect x={42} y={9} width={10} height={6} fill="#cbd5e1" />
         <rect x={2} y={37} width={10} height={6} fill="#cbd5e1" />
-        <rect x={40} y={37} width={10} height={6} fill="#cbd5e1" />
+        <rect x={42} y={37} width={10} height={6} fill="#cbd5e1" />
         <rect
           x={8}
           y={6}
-          width={36}
+          width={38}
           height={40}
           rx={4}
           fill="#cbd5e1"
           stroke={isSelected ? '#38bdf8' : '#334155'}
           strokeWidth={isSelected ? 2.5 : 1.5}
         />
-        <rect x={12} y={10} width={28} height={32} rx={3} fill="#334155" />
+        <rect x={12} y={10} width={30} height={32} rx={3} fill="#334155" />
         <circle
-          cx={26}
+          cx={27}
           cy={26}
           r={pressed ? 10 : 11}
           fill={pressed ? '#38bdf8' : '#1e293b'}
@@ -524,7 +485,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           onClick={(e) => e.stopPropagation()}
         />
         <text
-          x={26}
+          x={27}
           y={-3}
           fill={pressed ? '#38bdf8' : '#94a3b8'}
           fontSize={9}

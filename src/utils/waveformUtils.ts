@@ -1,8 +1,19 @@
 import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerator';
 import type { SimSnapshot } from '../simulator/arduinoSimulator';
+import { getPwmFrequencyHz } from '../circuit/circuitSolver';
 
 export type WaveformChannelKind = 'digital' | 'analog' | 'variable';
 export type WaveformAxisMode = 'step' | 'time';
+
+export const WAVEFORM_TIME_DIVS = 10;
+/** Selectable timebases in ms per division: 1 µs, 10 µs, 100 µs, 1 ms, 10 ms, 100 ms. */
+export const WAVEFORM_TIME_PER_DIV_MS = [0.001, 0.01, 0.1, 1, 10, 100] as const;
+export const DEFAULT_WAVEFORM_TIME_PER_DIV_MS = 10;
+
+export interface WaveformTimeWindow {
+  startMs: number;
+  spanMs: number;
+}
 
 export interface WaveformViewport {
   start: number;
@@ -65,6 +76,8 @@ export interface WaveformSample {
   millis: number;
   values: Record<string, number>;
   stringValues?: Record<string, string>;
+  /** Channel ids whose pin is driven by analogWrite() at this sample (value = 0..255 duty). */
+  pwmChannels?: string[];
 }
 
 export const DEFAULT_WAVEFORM_COLORS = [
@@ -149,10 +162,12 @@ export function collectWaveformChannels(
  */
 export function extractWaveformSample(snapshot: SimSnapshot): WaveformSample {
   const values: Record<string, number> = {};
+  const pwmChannels: string[] = [];
   let stringValues: Record<string, string> | undefined;
 
   for (const [pin, state] of Object.entries(snapshot.pins)) {
     values[`pin:${pin}`] = state.value;
+    if (state.mode === 'PWM') pwmChannels.push(`pin:${pin}`);
   }
 
   for (const [varId, state] of Object.entries(snapshot.variables)) {
@@ -170,6 +185,7 @@ export function extractWaveformSample(snapshot: SimSnapshot): WaveformSample {
     millis: snapshot.virtualMillis,
     values,
   };
+  if (pwmChannels.length > 0) sample.pwmChannels = pwmChannels;
   if (stringValues) {
     sample.stringValues = stringValues;
   }
@@ -212,34 +228,21 @@ export function computeNumericRange(
 }
 
 /**
- * Computes canvas X coordinates for each waveform sample under either
- * equal-spaced Step mode or proportional virtualMillis Time mode (Improvement #5),
- * mapped through the active horizontal viewport [start, end].
+ * Computes canvas X coordinates for step mode: samples are equally spaced and mapped
+ * through the active horizontal viewport [start, end].
  */
 export function computeSampleXPositions(
   samples: WaveformSample[],
-  axisMode: WaveformAxisMode,
   padLeft: number,
   plotW: number,
   viewport: WaveformViewport = DEFAULT_WAVEFORM_VIEWPORT,
 ): number[] {
   const count = samples.length;
-  if (count === 0) return [];
   const viewSpan = Math.max(1e-6, viewport.end - viewport.start);
-  const mapU = (u: number): number => padLeft + ((u - viewport.start) / viewSpan) * plotW;
-
-  if (count === 1) return [mapU(1)];
-
-  if (axisMode === 'time') {
-    const tMin = samples[0].millis;
-    const tMax = samples[count - 1].millis;
-    const span = tMax - tMin;
-    if (span > 0) {
-      return samples.map((s) => mapU((s.millis - tMin) / span));
-    }
-  }
-
-  return samples.map((_, idx) => mapU(idx / (count - 1)));
+  return samples.map((_, idx) => {
+    const u = count === 1 ? 1 : idx / (count - 1);
+    return padLeft + ((u - viewport.start) / viewSpan) * plotW;
+  });
 }
 
 /**
@@ -285,4 +288,129 @@ export function findNearestSampleIndex(xPositions: number[], targetX: number): n
     }
   }
   return bestIdx;
+}
+
+export function formatWaveformTimePerDiv(ms: number): string {
+  return ms < 1 ? `${Math.round(ms * 1000)} µs/div` : `${ms} ms/div`;
+}
+
+/** Formats an absolute simulated time with enough decimals for the selected timebase. */
+export function formatWaveformTime(ms: number, timePerDivMs: number): string {
+  const decimals = timePerDivMs >= 1 ? 0 : timePerDivMs >= 0.1 ? 1 : timePerDivMs >= 0.01 ? 2 : 3;
+  return `${ms.toFixed(decimals)} ms`;
+}
+
+/** Index of the sample whose values are in effect at `tMs`, or -1 before the first sample. */
+export function findHeldSampleIndex(samples: WaveformSample[], tMs: number): number {
+  let lo = 0;
+  let hi = samples.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].millis <= tMs) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+export function isPwmChannel(samples: WaveformSample[], channelId: string): boolean {
+  return samples.some((s) => s.pwmChannels?.includes(channelId));
+}
+
+export function getPwmChannelFrequencyHz(channelId: string): number {
+  return getPwmFrequencyHz(channelId.replace(/^pin:/, ''));
+}
+
+/**
+ * Chooses which slice of the recording a timebase shows. `requestedStartMs` is set once the user
+ * pans; otherwise the window follows the newest data. A window too short to hold a PWM cycle
+ * is lined up on the latest PWM rising edge, like a scope trigger, so an edge is always visible.
+ */
+export function computeWaveformTimeWindow(
+  samples: WaveformSample[],
+  timePerDivMs: number,
+  requestedStartMs: number | null,
+  pwmChannelIds: string[] = [],
+): WaveformTimeWindow {
+  const spanMs = timePerDivMs * WAVEFORM_TIME_DIVS;
+  if (samples.length === 0) return { startMs: 0, spanMs };
+  const first = samples[0].millis;
+  const last = samples[samples.length - 1].millis;
+  const maxStart = Math.max(first, last - spanMs);
+  if (requestedStartMs !== null) {
+    return { startMs: Math.max(first, Math.min(maxStart, requestedStartMs)), spanMs };
+  }
+  const beforeEdge = spanMs * 0.2;
+  for (const id of pwmChannelIds) {
+    const periodMs = 1000 / getPwmChannelFrequencyHz(id);
+    if (spanMs >= periodMs * 2) continue;
+    const latestEdge = Math.floor((maxStart + beforeEdge) / periodMs) * periodMs;
+    for (let edge = latestEdge; edge - beforeEdge >= first; edge -= periodMs) {
+      const held = samples[findHeldSampleIndex(samples, edge)];
+      const value = held?.values[id] ?? 0;
+      if (held?.pwmChannels?.includes(id) && value > 0 && value < 255) {
+        return { startMs: edge - beforeEdge, spanMs };
+      }
+    }
+  }
+  return { startMs: maxStart, spanMs };
+}
+
+export interface LogicSegment {
+  startMs: number;
+  endMs: number;
+  /** 0 / 1 for a steady level; 'band' where PWM cycles are too dense to draw individually. */
+  level: 0 | 1 | 'band';
+  duty: number;
+}
+
+/**
+ * Turns the samples of one pin into HIGH/LOW stretches inside a time window. PWM samples expand
+ * into their real carrier cycles (phase-locked to t = 0) at the pin's analogWrite() frequency.
+ */
+export function buildLogicSegments(
+  samples: WaveformSample[],
+  channelId: string,
+  window: WaveformTimeWindow,
+  minCycleMs: number,
+): LogicSegment[] {
+  const segments: LogicSegment[] = [];
+  const push = (startMs: number, endMs: number, level: LogicSegment['level'], duty: number) => {
+    if (endMs <= startMs) return;
+    const prev = segments[segments.length - 1];
+    if (prev && prev.level === level && prev.endMs === startMs && (level !== 'band' || prev.duty === duty)) {
+      prev.endMs = endMs;
+    } else {
+      segments.push({ startMs, endMs, level, duty });
+    }
+  };
+  const windowEnd = window.startMs + window.spanMs;
+  const periodMs = 1000 / getPwmChannelFrequencyHz(channelId);
+
+  for (let i = Math.max(0, findHeldSampleIndex(samples, window.startMs)); i < samples.length - 1; i++) {
+    const from = Math.max(window.startMs, samples[i].millis);
+    const to = Math.min(windowEnd, samples[i + 1].millis);
+    if (samples[i].millis >= windowEnd) break;
+    const value = samples[i].values[channelId];
+    if (typeof value !== 'number' || to <= from) continue;
+    const duty = Math.max(0, Math.min(1, value / 255));
+    if (!samples[i].pwmChannels?.includes(channelId) || duty === 0 || duty === 1) {
+      push(from, to, value > 0 ? 1 : 0, value > 0 ? 1 : 0);
+    } else if (periodMs < minCycleMs) {
+      push(from, to, 'band', duty);
+    } else {
+      for (let cycle = Math.floor(from / periodMs); cycle * periodMs < to; cycle++) {
+        const rise = cycle * periodMs;
+        const fall = rise + duty * periodMs;
+        push(Math.max(from, rise), Math.min(to, fall), 1, duty);
+        // Same expression as the next cycle's rise, so neighbouring segments share an exact edge.
+        push(Math.max(from, fall), Math.min(to, (cycle + 1) * periodMs), 0, duty);
+      }
+    }
+  }
+  return segments;
 }

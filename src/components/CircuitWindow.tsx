@@ -10,7 +10,7 @@ import {
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import type { CircuitSolveResult } from '../circuit/circuitSolver';
 import {
-  COMPONENT_SPECS,
+  BREADBOARD_DEFAULT_SIZE,
   DEFAULT_CIRCUIT_VIEWPORT,
   POT_DEFAULT_POSITION,
   POT_DEFAULT_RESISTANCE,
@@ -19,16 +19,21 @@ import {
   SCOPE_MIN_CHANNELS,
   WIRE_COLOR_PRESETS,
   buildWireSvgPath,
+  findNearestPin,
   findWireInsertSegmentIndex,
   generateButtonBounceSequence,
   getComponentSpec,
   getPinWorldPos,
   getPotPosition,
   getScopeChannelCount,
+  reconnectWire,
   scopeChannelPinId,
+  snapToBreadboard,
+  sortForDrawing,
   snapWirePoint,
   stepPotPosition,
   zoomCircuitViewport,
+  type BreadboardSize,
   type CircuitComponent,
   type CircuitComponentType,
   type CircuitState,
@@ -69,7 +74,7 @@ const CANVAS_H = 500;
 const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: string }> = [
   { type: 'arduino_uno', label: 'Arduino Uno', desc: '標準開發板' },
   { type: 'arduino_nano', label: 'Arduino Nano', desc: '迷你開發板' },
-  { type: 'breadboard', label: '麵包板', desc: '免焊測試板' },
+  { type: 'breadboard', label: '麵包板', desc: '4 種尺寸 · 選取後切換' },
   { type: 'resistor', label: '電阻', desc: '限流保護' },
   { type: 'potentiometer', label: '可變電阻', desc: '3 腳 · 滾輪調整阻值' },
   { type: 'led', label: 'LED 燈', desc: '發光二極體' },
@@ -151,6 +156,25 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     origY: number;
   } | null>(null);
 
+  // Dragging one end of an existing wire to another pin
+  const wireEndDragRef = useRef<{
+    wireId: string;
+    end: 'from' | 'to';
+    startClientX: number;
+    startClientY: number;
+    started: boolean;
+  } | null>(null);
+  const [wireEndDrag, setWireEndDrag] = useState<{
+    wireId: string;
+    end: 'from' | 'to';
+    pos: WirePoint;
+    target: WireEndpoint | null;
+  } | null>(null);
+  const circuitRef = useRef(circuit);
+  circuitRef.current = circuit;
+  // Set while the click that follows a wire-end drag is being dispatched
+  const suppressDragClickRef = useRef(false);
+
   const isCanvasBg = (target: EventTarget | null): boolean =>
     target === svgRef.current ||
     (target instanceof Element && target.getAttribute('data-circuit-bg') === 'true');
@@ -231,6 +255,19 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         return;
       }
 
+      const endDrag = wireEndDragRef.current;
+      if (endDrag) {
+        if (!endDrag.started) {
+          if (Math.hypot(e.clientX - endDrag.startClientX, e.clientY - endDrag.startClientY) < 4) return;
+          endDrag.started = true;
+          setSelection({ kind: 'wire', id: endDrag.wireId });
+          setHoveredPin(null);
+        }
+        const { pos, target } = locateWireEnd(e);
+        setWireEndDrag({ wireId: endDrag.wireId, end: endDrag.end, pos, target });
+        return;
+      }
+
       const wpDrag = waypointDragRef.current;
       if (wpDrag) {
         const z = viewRef.current.zoom;
@@ -266,20 +303,42 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         const dy = (e.clientY - cd.startClientY) / z;
         onChangeCircuit((prev) => ({
           ...prev,
-          components: prev.components.map((c) =>
-            c.id === cd.compId
-              ? {
-                  ...c,
-                  x: Math.max(-400, Math.min(1600, Math.round(cd.origX + dx))),
-                  y: Math.max(-300, Math.min(1200, Math.round(cd.origY + dy))),
-                }
-              : c,
-          ),
+          components: prev.components.map((c) => {
+            if (c.id !== cd.compId) return c;
+            const moved = {
+              ...c,
+              x: Math.max(-400, Math.min(1600, Math.round(cd.origX + dx))),
+              y: Math.max(-300, Math.min(1200, Math.round(cd.origY + dy))),
+            };
+            return { ...moved, ...snapToBreadboard(moved, prev.components) };
+          }),
         }));
       }
     };
 
-    const onUp = () => {
+    const locateWireEnd = (e: MouseEvent) => {
+      const cursor = clientToSvg(e.clientX, e.clientY);
+      const hit = findNearestPin(circuitRef.current.components, cursor, 12 / viewRef.current.zoom);
+      return { pos: hit?.pos ?? cursor, target: hit?.endpoint ?? null };
+    };
+
+    const onUp = (e: MouseEvent) => {
+      const endDrag = wireEndDragRef.current;
+      wireEndDragRef.current = null;
+      if (endDrag?.started) {
+        const { target } = locateWireEnd(e);
+        if (target) {
+          onChangeCircuit((prev) => ({
+            ...prev,
+            wires: prev.wires.map((w) => (w.id === endDrag.wireId ? reconnectWire(w, endDrag.end, target) : w)),
+          }));
+        }
+        setWireEndDrag(null);
+        suppressDragClickRef.current = true;
+        window.setTimeout(() => {
+          suppressDragClickRef.current = false;
+        }, 0);
+      }
       if (panDragRef.current?.moved) {
         suppressNextBgClickRef.current = true;
       }
@@ -306,6 +365,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
 
       if (e.key === 'Escape') {
+        wireEndDragRef.current = null;
+        setWireEndDrag(null);
         setPendingWireFrom(null);
         setPendingWaypoints([]);
         setSelection(null);
@@ -359,6 +420,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       y: 80 + offset,
       rotation: 0,
     };
+    if (type === 'breadboard') base.breadboardSize = BREADBOARD_DEFAULT_SIZE;
     if (type === 'resistor') base.resistance = 220;
     if (type === 'potentiometer') {
       base.resistance = POT_DEFAULT_RESISTANCE;
@@ -408,20 +470,29 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     }
   };
 
-  const handleChangeScopeChannels = (scopeId: string, count: number) => {
-    const next = Math.max(SCOPE_MIN_CHANNELS, Math.min(SCOPE_MAX_CHANNELS, Math.round(count)));
+  /** Applies a property that changes a component's pins, dropping wires on pins that no longer exist. */
+  const changeComponentPins = (compId: string, patch: Partial<CircuitComponent>) => {
     onChangeCircuit((prev) => {
-      const scope = prev.components.find((c) => c.id === scopeId && c.type === 'oscilloscope');
-      if (!scope || getScopeChannelCount(scope) === next) return prev;
-      // Probe wires on channels that no longer exist would reference missing pins.
-      const keptPins = new Set(getComponentSpec({ ...scope, scopeChannels: next }).pins.map((p) => p.id));
-      const onRemovedPin = (ep: WireEndpoint) => ep.componentId === scopeId && !keptPins.has(ep.pinId);
+      const comp = prev.components.find((c) => c.id === compId);
+      if (!comp) return prev;
+      const nextComp = { ...comp, ...patch };
+      const keptPins = new Set(getComponentSpec(nextComp).pins.map((p) => p.id));
+      const onRemovedPin = (ep: WireEndpoint) => ep.componentId === compId && !keptPins.has(ep.pinId);
       return {
-        components: prev.components.map((c) => (c.id === scopeId ? { ...c, scopeChannels: next } : c)),
+        components: prev.components.map((c) => (c.id === compId ? nextComp : c)),
         wires: prev.wires.filter((w) => !onRemovedPin(w.from) && !onRemovedPin(w.to)),
       };
     });
-    if (pendingWireFrom?.componentId === scopeId) setPendingWireFrom(null);
+    if (pendingWireFrom?.componentId === compId) setPendingWireFrom(null);
+  };
+
+  const handleChangeScopeChannels = (scopeId: string, count: number) => {
+    const scopeChannels = Math.max(SCOPE_MIN_CHANNELS, Math.min(SCOPE_MAX_CHANNELS, Math.round(count)));
+    changeComponentPins(scopeId, { scopeChannels });
+  };
+
+  const handleChangeBreadboardSize = (compId: string, breadboardSize: BreadboardSize) => {
+    changeComponentPins(compId, { breadboardSize });
   };
 
   const handleLoadPreset = (presetId: string) => {
@@ -483,11 +554,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     if (!selectedComp) return;
     onChangeCircuit((prev) => ({
       ...prev,
-      components: prev.components.map((c) =>
-        c.id === selectedComp.id
-          ? { ...c, rotation: (((c.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270 }
-          : c,
-      ),
+      components: prev.components.map((c) => {
+        if (c.id !== selectedComp.id) return c;
+        const turned = { ...c, rotation: (((c.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270 };
+        return { ...turned, ...snapToBreadboard(turned, prev.components) };
+      }),
     }));
   };
 
@@ -500,7 +571,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         const rot = c.rotation ?? 0;
         const swapAxes = rot === 90 || rot === 270;
         const flipLocalX = axis === 'horizontal' ? !swapAxes : swapAxes;
-        return flipLocalX ? { ...c, flipX: !c.flipX } : { ...c, flipY: !c.flipY };
+        const flipped = flipLocalX ? { ...c, flipX: !c.flipX } : { ...c, flipY: !c.flipY };
+        return { ...flipped, ...snapToBreadboard(flipped, prev.components) };
       }),
     }));
   };
@@ -579,8 +651,38 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const startWireEndDrag = (e: React.MouseEvent, wireId: string, end: 'from' | 'to') => {
+    e.stopPropagation();
+    if (e.button !== 0 || pendingWireFrom) return;
+    e.preventDefault();
+    wireEndDragRef.current = {
+      wireId,
+      end,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      started: false,
+    };
+  };
+
+  // Pressing a pin that already has a wire arms a drag of that wire's end; a plain click still starts a new wire.
+  const handlePinMouseDown = (e: React.MouseEvent, componentId: string, pinId: string) => {
+    e.stopPropagation();
+    const endAtPin = (w: CircuitWire): 'from' | 'to' | null =>
+      w.from.componentId === componentId && w.from.pinId === pinId
+        ? 'from'
+        : w.to.componentId === componentId && w.to.pinId === pinId
+          ? 'to'
+          : null;
+    const wire =
+      selectedWire && endAtPin(selectedWire)
+        ? selectedWire
+        : [...circuit.wires].reverse().find((w) => endAtPin(w) !== null);
+    if (wire) startWireEndDrag(e, wire.id, endAtPin(wire)!);
+  };
+
   const handlePinClick = (e: React.MouseEvent, componentId: string, pinId: string) => {
     e.stopPropagation();
+    if (suppressDragClickRef.current) return;
     if (!pendingWireFrom) {
       const startComp = circuit.components.find((c) => c.id === componentId);
       const pinPos = startComp ? getPinWorldPos(startComp, pinId) : null;
@@ -818,6 +920,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               }))
             }
             onChangeScopeChannels={handleChangeScopeChannels}
+            onChangeBreadboardSize={handleChangeBreadboardSize}
             onRotateSelected={handleRotateSelected}
             onFlipHorizontal={() => handleFlipSelected('horizontal')}
             onFlipVertical={() => handleFlipSelected('vertical')}
@@ -854,8 +957,9 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               <div className="circuit-palette-tip">
                 <strong>操作提示</strong>
                 <br />• 滾輪縮放、空白處左鍵拖曳平移
-                <br />• 拖曳元件自由擺放
+                <br />• 拖曳元件自由擺放，移到麵包板上會自動對齊孔位
                 <br />• 點腳位接線，途中點空白處加折點
+                <br />• 按住接線端點拖到其他腳位即可改接
                 <br />• 點選接線後可拖曳中點／折點改走線
                 <br />• 雙擊折點刪除、雙擊接線新增折點
                 <br />• 按住按鈕圓帽即按下，放開即釋放（含機械彈跳）
@@ -936,7 +1040,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                   }
                 }}
                 onClick={(e) => {
-                  if (!isCanvasBg(e.target)) return;
+                  if (suppressDragClickRef.current || !isCanvasBg(e.target)) return;
                   if (suppressNextBgClickRef.current) {
                     suppressNextBgClickRef.current = false;
                     return;
@@ -990,7 +1094,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     style={{ pointerEvents: 'none' }}
                   />
 
-                  {circuit.components.map((comp) => (
+                  {sortForDrawing(circuit.components).map((comp) => (
                     <CircuitComponentSvg
                       key={comp.id}
                       comp={comp}
@@ -1005,6 +1109,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                       hoveredPin={hoveredPin}
                       onSelectAndStartDrag={handleSelectAndStartDrag}
                       onPinClick={handlePinClick}
+                      onPinMouseDown={handlePinMouseDown}
                       onHoverPin={setHoveredPin}
                       onToggleButton={handleToggleButton}
                       onButtonPressStart={handleButtonPressStart}
@@ -1020,8 +1125,9 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     const fromComp = circuit.components.find((c) => c.id === wire.from.componentId);
                     const toComp = circuit.components.find((c) => c.id === wire.to.componentId);
                     if (!fromComp || !toComp) return null;
-                    const p1 = getPinWorldPos(fromComp, wire.from.pinId);
-                    const p2 = getPinWorldPos(toComp, wire.to.pinId);
+                    const dragging = wireEndDrag?.wireId === wire.id ? wireEndDrag : null;
+                    const p1 = dragging?.end === 'from' ? dragging.pos : getPinWorldPos(fromComp, wire.from.pinId);
+                    const p2 = dragging?.end === 'to' ? dragging.pos : getPinWorldPos(toComp, wire.to.pinId);
                     if (!p1 || !p2) return null;
 
                     const waypoints = wire.waypoints ?? [];
@@ -1034,16 +1140,22 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                         key={wire.id}
                         data-wire-id={wire.id}
                         className="circuit-wire-group"
-                        style={pendingWireFrom ? { pointerEvents: 'none' } : undefined}
+                        style={pendingWireFrom || dragging ? { pointerEvents: 'none' } : undefined}
                         onMouseDown={(e) => {
                           e.stopPropagation();
-                          if (!pendingWireFrom) {
-                            setSelection({ kind: 'wire', id: wire.id });
+                          if (pendingWireFrom) return;
+                          setSelection({ kind: 'wire', id: wire.id });
+                          // Wires are painted over pins, so a press on a wire's end lands here.
+                          const pt = clientToSvg(e.clientX, e.clientY);
+                          const fromDist = Math.hypot(pt.x - p1.x, pt.y - p1.y);
+                          const toDist = Math.hypot(pt.x - p2.x, pt.y - p2.y);
+                          if (Math.min(fromDist, toDist) <= 8) {
+                            startWireEndDrag(e, wire.id, fromDist <= toDist ? 'from' : 'to');
                           }
                         }}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (!pendingWireFrom) {
+                          if (!pendingWireFrom && !suppressDragClickRef.current) {
                             setSelection({ kind: 'wire', id: wire.id });
                           }
                         }}
@@ -1108,6 +1220,24 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           strokeWidth={0.8}
                           style={{ pointerEvents: 'none' }}
                         />
+
+                        {isSelected &&
+                          ([['from', p1], ['to', p2]] as const).map(([end, pt]) => (
+                            <circle
+                              key={`end-${wire.id}-${end}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={dragging?.end === end ? 8 : 6}
+                              fill={dragging?.end === end && dragging.target ? 'rgba(34,197,94,0.45)' : 'rgba(56,189,248,0.25)'}
+                              stroke={dragging?.end === end && dragging.target ? '#22c55e' : '#38bdf8'}
+                              strokeWidth={2}
+                              className="circuit-wire-end"
+                              data-wire-end={`${wire.id}:${end}`}
+                              onMouseDown={(e) => startWireEndDrag(e, wire.id, end)}
+                              onClick={(e) => handlePinClick(e, wire[end].componentId, wire[end].pinId)}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            />
+                          ))}
 
                         {isSelected &&
                           pts.slice(0, -1).map((a, segIdx) => {
@@ -1247,15 +1377,24 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
           <div className="circuit-statusbar">
             <span>
-              {pendingWireFrom
+              {wireEndDrag
+                ? (() => {
+                    const comp = circuit.components.find((c) => c.id === wireEndDrag.target?.componentId);
+                    const spec = comp && getComponentSpec(comp);
+                    const pin = spec?.pins.find((p) => p.id === wireEndDrag.target?.pinId);
+                    return pin
+                      ? `改接到：${spec!.name} · ${pin.label}（放開完成）`
+                      : '改接線中：拖到目標腳位後放開；在空白處放開或按 Esc 則維持原接線';
+                  })()
+                : pendingWireFrom
                 ? '接線中：點空白處新增折點、點目標腳位完成（Backspace 退回折點，右鍵／Esc 取消）'
                 : hoveredPin
                   ? `${hoveredPin.label}${hoveredVoltage !== undefined ? ` · ${hoveredVoltage} V` : ''}`
                   : selectedWire
-                    ? `已選取接線（顏色 ${selectedWire.color}）— 拖曳藍點新增折點、雙擊白點刪除折點、按 Delete 刪線`
+                    ? `已選取接線（顏色 ${selectedWire.color}）— 拖曳兩端圓圈改接腳位、拖曳藍點新增折點、雙擊白點刪除折點、按 Delete 刪線`
                     : selectedComp
                       ? (() => {
-                          const base = `已選取元件：${COMPONENT_SPECS[selectedComp.type]?.name ?? selectedComp.type}`;
+                          const base = `已選取元件：${getComponentSpec(selectedComp).name}`;
                           if (selectedComp.type === 'oscilloscope') {
                             const info = scopeProbes.find((s) => s.scopeId === selectedComp.id);
                             return info

@@ -2026,6 +2026,10 @@ body,
   cursor: pointer;
 }
 
+.circuit-wire-end {
+  cursor: grab;
+}
+
 .circuit-wire-waypoint {
   cursor: move;
 }
@@ -2965,8 +2969,29 @@ body,
   color: #fef3c7;
 }
 
+.dso-resizer {
+  flex-shrink: 0;
+  height: 8px;
+  margin-top: -2px;
+  cursor: ns-resize;
+  touch-action: none;
+  background: linear-gradient(#64748b, #64748b) center / 44px 2px no-repeat;
+}
+
+.dso-resizer:hover,
+.dso-resizer:focus-visible {
+  background-color: rgba(56, 189, 248, 0.28);
+  outline: none;
+}
+
+.dso-section.selected {
+  border-top-color: #64748b;
+  border-right-color: #64748b;
+  border-bottom-color: #64748b;
+  background: #131f35;
+}
+
 .dso-body {
-  height: 256px;
   display: flex;
   min-height: 0;
   overflow: hidden;

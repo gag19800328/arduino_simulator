@@ -5,6 +5,7 @@ import { SCOPE_MAX_CHANNELS, SCOPE_MIN_CHANNELS } from '../../circuit/circuitTyp
 import {
   OscilloscopeAcquisition,
   SCOPE_TIME_PER_DIV_MS,
+  SCOPE_V_DIVS,
   SCOPE_VOLTS_PER_DIV,
   computeAutoSet,
   computeChannelMeasurements,
@@ -27,8 +28,10 @@ import {
 import {
   DSO_CH1_COLOR,
   dsoChannelColor,
+  dragOffsetDiv,
   dsoYToVoltage,
   getDsoLayout,
+  hitTestDsoChannel,
   renderOscilloscopeCanvas,
   voltageToDsoY,
 } from './oscilloscopeRenderer';
@@ -85,7 +88,32 @@ function signalEqual(a: NetSignalInfo | null, b: NetSignalInfo | null): boolean 
   );
 }
 
-type DragTarget = 'cursor1' | 'cursor2' | 'trigger' | null;
+type DragTarget =
+  | 'cursor1'
+  | 'cursor2'
+  | 'trigger'
+  | { channel: ScopeChannelIndex; startY: number; origOffsetDiv: number }
+  | null;
+
+const STORAGE_KEY_HEIGHT = 'arduino_scratch_scope_height_v1';
+const DEFAULT_BODY_HEIGHT = 256;
+const MIN_BODY_HEIGHT = 150;
+/** Leaves part of the window to the circuit canvas; also applied in CSS when the window shrinks. */
+const MAX_BODY_VH = 60;
+
+function clampBodyHeight(px: number): number {
+  const max = Math.max(MIN_BODY_HEIGHT, (window.innerHeight * MAX_BODY_VH) / 100);
+  return Math.round(Math.max(MIN_BODY_HEIGHT, Math.min(max, px)));
+}
+
+function loadBodyHeight(): number {
+  try {
+    const saved = Number(localStorage.getItem(STORAGE_KEY_HEIGHT));
+    return Number.isFinite(saved) && saved >= MIN_BODY_HEIGHT ? saved : DEFAULT_BODY_HEIGHT;
+  } catch {
+    return DEFAULT_BODY_HEIGHT;
+  }
+}
 
 export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   active,
@@ -104,6 +132,12 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   );
   // The scope component owns the channel count; the panel settings follow it.
   const settings = resizeScopeSettings(rawSettings, Math.max(SCOPE_MIN_CHANNELS, channelCount));
+  const [selectedChannelRaw, setSelectedChannelRaw] = useState<ScopeChannelIndex>(0);
+  const selectedChannel = Math.min(selectedChannelRaw, settings.channels.length - 1);
+  const selectedChannelRef = useRef(selectedChannel);
+  selectedChannelRef.current = selectedChannel;
+  const [bodyHeight, setBodyHeight] = useState<number>(loadBodyHeight);
+  const resizeRef = useRef<{ startY: number; origHeight: number } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [triggerStatus, setTriggerStatus] = useState<ScopeTriggerStatus>('AUTO');
   const [measurements, setMeasurements] = useState<ScopeChannelMeasurements[]>([]);
@@ -130,6 +164,14 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   useEffect(() => {
     if (settings !== rawSettings) setSettings(settings);
   }, [settings, rawSettings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_HEIGHT, String(bodyHeight));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [bodyHeight]);
 
   // Clear history when switching to a different oscilloscope instance
   useEffect(() => {
@@ -206,6 +248,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
           frame,
           settings: s,
           connected: s.channels.map((_, i) => Boolean(scope?.channels[i]?.connected)),
+          selectedChannel: selectedChannelRef.current,
         });
       }
 
@@ -250,7 +293,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     return () => wrap.removeEventListener('wheel', onWheel);
   }, [active, collapsed]);
 
-  // Dragging cursors or trigger level marker directly on the CRT screen
+  // Dragging channel offsets, cursors or the trigger level marker directly on the CRT screen
   useEffect(() => {
     if (!active) return;
     const onMove = (e: MouseEvent) => {
@@ -261,6 +304,15 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
       const layout = getDsoLayout(rect.width, rect.height);
       const localX = e.clientX - rect.left;
       const localY = e.clientY - rect.top;
+
+      if (typeof target === 'object') {
+        const offsetDiv = dragOffsetDiv(target.origOffsetDiv, localY - target.startY, layout);
+        setSettings((prev) => ({
+          ...prev,
+          channels: prev.channels.map((ch, i) => (i === target.channel ? { ...ch, offsetDiv } : ch)),
+        }));
+        return;
+      }
 
       if (target === 'trigger') {
         setSettings((prev) => {
@@ -305,27 +357,64 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     // Right bezel trigger arrow hit area
     const trigCh = settings.channels[settings.triggerSource] ?? settings.channels[0];
     const trigY = voltageToDsoY(settings.triggerLevelV, trigCh.voltsPerDiv, trigCh.offsetDiv, layout);
-    if (lx >= layout.padLeft + layout.plotW - 10 && Math.abs(ly - trigY) <= 14) {
+    if (lx >= layout.padLeft + layout.plotW - 10 && lx <= layout.padLeft + layout.plotW + 28 && Math.abs(ly - trigY) <= 14) {
       e.preventDefault();
       dragTargetRef.current = 'trigger';
       return;
     }
 
-    if (settings.cursorMode === 'time') {
-      const x1 = layout.padLeft + settings.cursorX1 * layout.plotW;
-      const x2 = layout.padLeft + settings.cursorX2 * layout.plotW;
-      const d1 = Math.abs(lx - x1);
-      const d2 = Math.abs(lx - x2);
-      dragTargetRef.current = d1 <= d2 ? 'cursor1' : 'cursor2';
-      e.preventDefault();
-    } else if (settings.cursorMode === 'voltage') {
-      const y1 = layout.padTop + settings.cursorY1 * layout.plotH;
-      const y2 = layout.padTop + settings.cursorY2 * layout.plotH;
-      const d1 = Math.abs(ly - y1);
-      const d2 = Math.abs(ly - y2);
-      dragTargetRef.current = d1 <= d2 ? 'cursor1' : 'cursor2';
-      e.preventDefault();
+    // A cursor line under the pointer comes first, then a channel marker or trace;
+    // elsewhere in cursor mode the nearest cursor jumps to the pointer.
+    let cursor: { target: 'cursor1' | 'cursor2'; dist: number } | null = null;
+    if (settings.cursorMode !== 'off' && lx >= layout.padLeft) {
+      const byTime = settings.cursorMode === 'time';
+      const at = byTime ? lx - layout.padLeft : ly - layout.padTop;
+      const size = byTime ? layout.plotW : layout.plotH;
+      const d1 = Math.abs(at - (byTime ? settings.cursorX1 : settings.cursorY1) * size);
+      const d2 = Math.abs(at - (byTime ? settings.cursorX2 : settings.cursorY2) * size);
+      cursor = { target: d1 <= d2 ? 'cursor1' : 'cursor2', dist: Math.min(d1, d2) };
     }
+    const channel = hitTestDsoChannel(lx, ly, lastFrameRef.current, settings, selectedChannel, layout);
+    if (channel !== null && !(cursor && cursor.dist <= 6)) {
+      e.preventDefault();
+      setSelectedChannelRaw(channel);
+      dragTargetRef.current = {
+        channel,
+        startY: ly,
+        origOffsetDiv: settings.channels[channel].offsetDiv,
+      };
+    } else if (cursor) {
+      e.preventDefault();
+      dragTargetRef.current = cursor.target;
+    }
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragTargetRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const hit = hitTestDsoChannel(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      lastFrameRef.current,
+      settings,
+      selectedChannel,
+      getDsoLayout(rect.width, rect.height),
+    );
+    e.currentTarget.style.cursor = hit === null ? '' : 'ns-resize';
+  };
+
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeRef.current = { startY: e.clientY, origHeight: clampBodyHeight(bodyHeight) };
+  };
+  const handleResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = resizeRef.current;
+    if (drag) setBodyHeight(clampBodyHeight(drag.origHeight + drag.startY - e.clientY));
+  };
+  const handleResizeEnd = () => {
+    resizeRef.current = null;
   };
 
   const updateChannel = (index: ScopeChannelIndex, patch: Partial<ScopeChannelSettings>) => {
@@ -402,8 +491,10 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     return (
       <div
         key={key}
-        className="dso-section"
+        className={`dso-section ${key === selectedChannel ? 'selected' : ''}`}
         style={{ borderLeftColor: ch.enabled ? color : '#334155' }}
+        onMouseDown={() => setSelectedChannelRaw(key)}
+        onFocus={() => setSelectedChannelRaw(key)}
       >
         <div className="dso-section-head">
           <button
@@ -454,12 +545,12 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
             </select>
           </label>
           <label className="dso-field grow">
-            <span>位移 {ch.offsetDiv.toFixed(1)}d</span>
+            <span>位移 {ch.offsetDiv.toFixed(2)}d</span>
             <input
               type="range"
-              min={-4}
-              max={4}
-              step={0.5}
+              min={-SCOPE_V_DIVS / 2}
+              max={SCOPE_V_DIVS / 2}
+              step={0.05}
               value={ch.offsetDiv}
               onChange={(e) => updateChannel(key, { offsetDiv: Number(e.target.value) })}
               aria-label={`${label} 垂直位移`}
@@ -475,6 +566,28 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
       className={`dso-panel ${collapsed ? 'collapsed' : ''}`}
       aria-label="數位儲存示波器面板"
     >
+      {!collapsed && (
+        <div
+          className="dso-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="調整示波器高度"
+          aria-valuenow={bodyHeight}
+          aria-valuemin={MIN_BODY_HEIGHT}
+          tabIndex={0}
+          title="上下拖曳調整示波器高度，雙擊還原"
+          onPointerDown={handleResizeStart}
+          onPointerMove={handleResizeMove}
+          onPointerUp={handleResizeEnd}
+          onPointerCancel={handleResizeEnd}
+          onDoubleClick={() => setBodyHeight(DEFAULT_BODY_HEIGHT)}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            setBodyHeight((h) => clampBodyHeight(h + (e.key === 'ArrowUp' ? 20 : -20)));
+          }}
+        />
+      )}
       {/* Instrument Header Bar */}
       <div className="dso-header">
         <div className="dso-header-left">
@@ -617,13 +730,14 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
 
       {!collapsed && (
         <>
-          <div className="dso-body">
+          <div className="dso-body" style={{ height: `min(${bodyHeight}px, ${MAX_BODY_VH}vh)` }}>
             {/* Left: CRT Screen */}
             <div className="dso-screen-wrap" ref={screenWrapRef}>
               <canvas
                 ref={canvasRef}
                 className="dso-canvas"
                 onMouseDown={handleCanvasMouseDown}
+                onMouseMove={handleCanvasMouseMove}
               />
             </div>
 

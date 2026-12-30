@@ -56,13 +56,34 @@ export interface CircuitComponent {
   humidity?: number; // dht11 (20..90 %)
   joyX?: number; // joystick X (0..1023)
   joyY?: number; // joystick Y (0..1023)
+  breadboardSize?: BreadboardSize; // breadboard tie-point count (default BREADBOARD_DEFAULT_SIZE)
   scopeChannels?: number; // oscilloscope probe channels (SCOPE_MIN_CHANNELS..SCOPE_MAX_CHANNELS)
 }
+
+/**
+ * Hole spacing of the breadboard (2.54 mm) in canvas units. Every component keeps the distance
+ * between any two of its pins a whole multiple of this on both axes, so it lines up at any rotation.
+ */
+export const PIN_PITCH = 14;
+
+export type BreadboardSize = '170' | '270' | '400' | '830';
+
+export const BREADBOARD_SIZES: Record<
+  BreadboardSize,
+  { label: string; cols: number; railHoles: number; railStartCol: number; rails: 'none' | 'top' | 'both' }
+> = {
+  '170': { label: '迷你 170 孔', cols: 17, railHoles: 0, railStartCol: 0, rails: 'none' },
+  '270': { label: '小型 270 孔', cols: 23, railHoles: 20, railStartCol: 0, rails: 'top' },
+  '400': { label: '中型 400 孔', cols: 30, railHoles: 25, railStartCol: 0, rails: 'both' },
+  '830': { label: '大型 830 孔', cols: 63, railHoles: 50, railStartCol: 2, rails: 'both' },
+};
+export const BREADBOARD_DEFAULT_SIZE: BreadboardSize = '400';
+const BREADBOARD_MARGIN_X = 28;
 
 export const SCOPE_MIN_CHANNELS = 1;
 export const SCOPE_MAX_CHANNELS = 8;
 export const SCOPE_DEFAULT_CHANNELS = 4;
-const SCOPE_PIN_PITCH = 28;
+const SCOPE_PIN_PITCH = PIN_PITCH * 2;
 const SCOPE_MIN_WIDTH = 152;
 
 export function getScopeChannelCount(comp: Pick<CircuitComponent, 'scopeChannels'>): number {
@@ -321,7 +342,7 @@ function buildUnoPins(): PinDef[] {
     { id: 'D0', label: 'D0 (RX)', ap: '0' },
   ];
   topLow.forEach((p, idx) => {
-    pins.push({ id: p.id, label: p.label, x: 186 + idx * 14, y: 14, arduinoPin: p.ap });
+    pins.push({ id: p.id, label: p.label, x: 190 + idx * 14, y: 14, arduinoPin: p.ap });
   });
 
   // Bottom row: Power (3.3V, 5V, GND, GND) + Analog (A0..A5)
@@ -332,7 +353,7 @@ function buildUnoPins(): PinDef[] {
     { id: 'GND_2', label: 'GND', ap: 'GND' },
   ];
   powerPins.forEach((p, idx) => {
-    pins.push({ id: p.id, label: p.label, x: 118 + idx * 14, y: 196, arduinoPin: p.ap });
+    pins.push({ id: p.id, label: p.label, x: 120 + idx * 14, y: 196, arduinoPin: p.ap });
   });
 
   for (let i = 0; i < 6; i++) {
@@ -386,86 +407,89 @@ function buildNanoPins(): PinDef[] {
     { id: 'GND_BOT', label: 'GND', ap: 'GND' },
   ];
   botOrder.forEach((p, idx) => {
-    pins.push({ id: p.id, label: p.label, x: 38 + idx * 14, y: 84, arduinoPin: p.ap });
+    pins.push({ id: p.id, label: p.label, x: 38 + idx * 14, y: 82, arduinoPin: p.ap });
   });
   return pins;
 }
 
-function buildBreadboardPins(): PinDef[] {
+/**
+ * Builds a breadboard whose holes all sit on one PIN_PITCH lattice, power rails and centre
+ * gap included, so any component can be lined up with it horizontally or vertically.
+ */
+function buildBreadboardSpec(size: BreadboardSize): ComponentSpec {
+  const cfg = BREADBOARD_SIZES[size];
   const pins: PinDef[] = [];
-  const cols = 15;
-  const startX = 34;
-  const colStep = 18;
+  const hasTopRails = cfg.rails !== 'none';
+  const hasBottomRails = cfg.rails === 'both';
+  const originY = hasTopRails ? 16 : 26;
+  const rowY = (row: number) => originY + row * PIN_PITCH;
+  const colX = (col: number) => BREADBOARD_MARGIN_X + col * PIN_PITCH;
 
-  // Top power rails: + (y=16), - (y=28)
-  for (let c = 0; c < cols; c++) {
-    const x = startX + c * colStep;
-    pins.push({
-      id: `tp_${c}`,
-      label: `電源軌 + (第 ${c + 1} 格)`,
-      x,
-      y: 16,
-      breadboardGroup: 'rail_top_plus',
-    });
-    pins.push({
-      id: `tm_${c}`,
-      label: `接地軌 - (第 ${c + 1} 格)`,
-      x,
-      y: 28,
-      breadboardGroup: 'rail_top_minus',
-    });
-  }
-
-  // Upper matrix: rows a..d (4 rows for crisp visual spacing, connected vertically per column)
-  const upperRows = ['a', 'b', 'c', 'd'];
-  for (let r = 0; r < upperRows.length; r++) {
-    const y = 48 + r * 12;
-    for (let c = 0; c < cols; c++) {
+  const addRailPair = (prefix: 't' | 'b', plusRow: number) => {
+    const side = prefix === 't' ? '' : '下';
+    const group = prefix === 't' ? 'top' : 'bot';
+    for (let i = 0; i < cfg.railHoles; i++) {
+      // Rail holes come in groups of five separated by one empty position.
+      const x = colX(cfg.railStartCol + i + Math.floor(i / 5));
       pins.push({
-        id: `${upperRows[r]}${c + 1}`,
-        label: `麵包板 ${upperRows[r].toUpperCase()}${c + 1}（同欄導通）`,
-        x: startX + c * colStep,
-        y,
-        breadboardGroup: `col_top_${c}`,
+        id: `${prefix}p_${i}`,
+        label: `${side}電源軌 + (第 ${i + 1} 格)`,
+        x,
+        y: rowY(plusRow),
+        breadboardGroup: `rail_${group}_plus`,
+      });
+      pins.push({
+        id: `${prefix}m_${i}`,
+        label: `${side}接地軌 - (第 ${i + 1} 格)`,
+        x,
+        y: rowY(plusRow + 1),
+        breadboardGroup: `rail_${group}_minus`,
       });
     }
-  }
+  };
 
-  // Lower matrix: rows e..h (connected vertically per column)
-  const lowerRows = ['e', 'f', 'g', 'h'];
-  for (let r = 0; r < lowerRows.length; r++) {
-    const y = 104 + r * 12;
-    for (let c = 0; c < cols; c++) {
-      pins.push({
-        id: `${lowerRows[r]}${c + 1}`,
-        label: `麵包板 ${lowerRows[r].toUpperCase()}${c + 1}（同欄導通）`,
-        x: startX + c * colStep,
-        y,
-        breadboardGroup: `col_bot_${c}`,
-      });
-    }
-  }
-
-  // Bottom power rails: + (y=158), - (y=170)
-  for (let c = 0; c < cols; c++) {
-    const x = startX + c * colStep;
-    pins.push({
-      id: `bp_${c}`,
-      label: `下電源軌 + (第 ${c + 1} 格)`,
-      x,
-      y: 158,
-      breadboardGroup: 'rail_bot_plus',
+  const firstRow = hasTopRails ? 3 : 0;
+  const addBank = (rows: string[], startRow: number, bank: 'top' | 'bot') => {
+    rows.forEach((row, r) => {
+      for (let c = 0; c < cfg.cols; c++) {
+        pins.push({
+          id: `${row}${c + 1}`,
+          label: `麵包板 ${row.toUpperCase()}${c + 1}（同欄導通）`,
+          x: colX(c),
+          y: rowY(startRow + r),
+          breadboardGroup: `col_${bank}_${c}`,
+        });
+      }
     });
-    pins.push({
-      id: `bm_${c}`,
-      label: `下接地軌 - (第 ${c + 1} 格)`,
-      x,
-      y: 170,
-      breadboardGroup: 'rail_bot_minus',
-    });
-  }
+  };
 
-  return pins;
+  if (hasTopRails) addRailPair('t', 0);
+  addBank(['a', 'b', 'c', 'd', 'e'], firstRow, 'top');
+  addBank(['f', 'g', 'h', 'i', 'j'], firstRow + 7, 'bot'); // centre gap: E–F are 3 pitches apart
+  if (hasBottomRails) addRailPair('b', firstRow + 13);
+
+  const lastRow = firstRow + 11 + (hasBottomRails ? 3 : 0);
+  return {
+    type: 'breadboard',
+    name: `麵包板（${cfg.label}）`,
+    width: BREADBOARD_MARGIN_X * 2 + (cfg.cols - 1) * PIN_PITCH,
+    height: rowY(lastRow) + (hasBottomRails ? 16 : 26),
+    pins,
+  };
+}
+
+const BREADBOARD_SPECS: Record<BreadboardSize, ComponentSpec> = {
+  '170': buildBreadboardSpec('170'),
+  '270': buildBreadboardSpec('270'),
+  '400': buildBreadboardSpec('400'),
+  '830': buildBreadboardSpec('830'),
+};
+
+export function getBreadboardSize(comp: Pick<CircuitComponent, 'breadboardSize'>): BreadboardSize {
+  const size = comp.breadboardSize;
+  return size !== undefined && Object.prototype.hasOwnProperty.call(BREADBOARD_SIZES, size)
+    ? size
+    : BREADBOARD_DEFAULT_SIZE;
 }
 
 export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
@@ -483,13 +507,7 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     height: 96,
     pins: buildNanoPins(),
   },
-  breadboard: {
-    type: 'breadboard',
-    name: '麵包板',
-    width: 320,
-    height: 186,
-    pins: buildBreadboardPins(),
-  },
+  breadboard: BREADBOARD_SPECS[BREADBOARD_DEFAULT_SIZE],
   resistor: {
     type: 'resistor',
     name: '電阻',
@@ -506,9 +524,9 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 60,
     height: 66,
     pins: [
-      { id: '1', label: '左腳 (1)', x: 12, y: 60 },
+      { id: '1', label: '左腳 (1)', x: 16, y: 60 },
       { id: '2', label: '中間腳 / 滑動端 (2)', x: 30, y: 60 },
-      { id: '3', label: '右腳 (3)', x: 48, y: 60 },
+      { id: '3', label: '右腳 (3)', x: 44, y: 60 },
     ],
   },
   led: {
@@ -524,13 +542,13 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
   button: {
     type: 'button',
     name: '按鈕開關',
-    width: 52,
+    width: 54,
     height: 52,
     pins: [
       { id: '1a', label: '按鈕 1A（左側）', x: 6, y: 12 },
-      { id: '2a', label: '按鈕 2A（右側）', x: 46, y: 12 },
+      { id: '2a', label: '按鈕 2A（右側）', x: 48, y: 12 },
       { id: '1b', label: '按鈕 1B（左側）', x: 6, y: 40 },
-      { id: '2b', label: '按鈕 2B（右側）', x: 46, y: 40 },
+      { id: '2b', label: '按鈕 2B（右側）', x: 48, y: 40 },
     ],
   },
   dc_motor: {
@@ -560,10 +578,10 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 116,
     height: 76,
     pins: [
-      { id: 'VCC', label: 'VCC (5V)', x: 34, y: 70 },
-      { id: 'TRIG', label: 'TRIG (A2)', x: 50, y: 70 },
-      { id: 'ECHO', label: 'ECHO (A3)', x: 66, y: 70 },
-      { id: 'GND', label: 'GND', x: 82, y: 70 },
+      { id: 'VCC', label: 'VCC (5V)', x: 37, y: 70 },
+      { id: 'TRIG', label: 'TRIG (A2)', x: 51, y: 70 },
+      { id: 'ECHO', label: 'ECHO (A3)', x: 65, y: 70 },
+      { id: 'GND', label: 'GND', x: 79, y: 70 },
     ],
   },
   buzzer_low: {
@@ -572,20 +590,20 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 96,
     height: 54,
     pins: [
-      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 14 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 13 },
       { id: 'IO', label: 'I/O (D8 低電位)', x: 6, y: 27 },
-      { id: 'GND', label: 'GND', x: 6, y: 40 },
+      { id: 'GND', label: 'GND', x: 6, y: 41 },
     ],
   },
   led_strip8: {
     type: 'led_strip8',
     name: '8 顆 RGB 燈條 (5016B)',
     width: 176,
-    height: 36,
+    height: 44,
     pins: [
       { id: 'VCC', label: '5V', x: 6, y: 8 },
-      { id: 'DIN', label: 'DIN (D4)', x: 6, y: 18 },
-      { id: 'GND', label: 'GND', x: 6, y: 28 },
+      { id: 'DIN', label: 'DIN (D4)', x: 6, y: 22 },
+      { id: 'GND', label: 'GND', x: 6, y: 36 },
     ],
   },
   led_matrix_8x8: {
@@ -594,11 +612,11 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 132,
     height: 102,
     pins: [
-      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 20 },
-      { id: 'GND', label: 'GND', x: 6, y: 36 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 24 },
+      { id: 'GND', label: 'GND', x: 6, y: 38 },
       { id: 'DIN', label: 'DIN (D12)', x: 6, y: 52 },
-      { id: 'CS', label: 'CS (D10~)', x: 6, y: 68 },
-      { id: 'CLK', label: 'CLK (D11~)', x: 6, y: 84 },
+      { id: 'CS', label: 'CS (D10~)', x: 6, y: 66 },
+      { id: 'CLK', label: 'CLK (D11~)', x: 6, y: 80 },
     ],
   },
   oled_ssd1306: {
@@ -607,10 +625,10 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 118,
     height: 82,
     pins: [
-      { id: 'GND', label: 'GND', x: 32, y: 6 },
-      { id: 'VCC', label: 'VCC (5V)', x: 50, y: 6 },
-      { id: 'SCL', label: 'SCL (A5)', x: 68, y: 6 },
-      { id: 'SDA', label: 'SDA (A4)', x: 86, y: 6 },
+      { id: 'GND', label: 'GND', x: 38, y: 6 },
+      { id: 'VCC', label: 'VCC (5V)', x: 52, y: 6 },
+      { id: 'SCL', label: 'SCL (A5)', x: 66, y: 6 },
+      { id: 'SDA', label: 'SDA (A4)', x: 80, y: 6 },
     ],
   },
   hall_sensor: {
@@ -619,10 +637,10 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 116,
     height: 54,
     pins: [
-      { id: 'AO', label: 'AO (A6)', x: 6, y: 12 },
-      { id: 'GND', label: 'GND', x: 6, y: 24 },
-      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 36 },
-      { id: 'DO', label: 'DO', x: 6, y: 46 },
+      { id: 'AO', label: 'AO (A6)', x: 6, y: 6 },
+      { id: 'GND', label: 'GND', x: 6, y: 20 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 34 },
+      { id: 'DO', label: 'DO', x: 6, y: 48 },
     ],
   },
   light_bh1750: {
@@ -631,10 +649,10 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
     width: 116,
     height: 56,
     pins: [
-      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 12 },
-      { id: 'GND', label: 'GND', x: 6, y: 23 },
-      { id: 'SCL', label: 'SCL (A5)', x: 6, y: 34 },
-      { id: 'SDA', label: 'SDA (A4)', x: 6, y: 45 },
+      { id: 'VCC', label: 'VCC (5V)', x: 6, y: 7 },
+      { id: 'GND', label: 'GND', x: 6, y: 21 },
+      { id: 'SCL', label: 'SCL (A5)', x: 6, y: 35 },
+      { id: 'SDA', label: 'SDA (A4)', x: 6, y: 49 },
     ],
   },
   dht11: {
@@ -683,8 +701,11 @@ function buildOscilloscopeSpec(channels: number): ComponentSpec {
 
 const oscilloscopeSpecCache = new Map<number, ComponentSpec>();
 
-/** Spec for a placed component: the oscilloscope's pins and width follow its channel count. */
-export function getComponentSpec(comp: Pick<CircuitComponent, 'type' | 'scopeChannels'>): ComponentSpec {
+/** Spec for a placed component: breadboard size and oscilloscope channel count decide its pins. */
+export function getComponentSpec(
+  comp: Pick<CircuitComponent, 'type' | 'scopeChannels' | 'breadboardSize'>,
+): ComponentSpec {
+  if (comp.type === 'breadboard') return BREADBOARD_SPECS[getBreadboardSize(comp)];
   if (comp.type !== 'oscilloscope') return COMPONENT_SPECS[comp.type];
   const n = getScopeChannelCount(comp);
   let spec = oscilloscopeSpecCache.get(n);
@@ -701,9 +722,10 @@ export function getComponentSpec(comp: Pick<CircuitComponent, 'type' | 'scopeCha
 export function getPinWorldPos(
   comp: CircuitComponent,
   pinId: string,
+  knownPin?: PinDef,
 ): { x: number; y: number } | null {
   const spec = getComponentSpec(comp);
-  const pin = spec.pins.find((p) => p.id === pinId);
+  const pin = knownPin ?? spec.pins.find((p) => p.id === pinId);
   if (!pin) return null;
 
   const rot = comp.rotation ?? 0;
@@ -731,6 +753,76 @@ export function getPinWorldPos(
     x: Math.round(comp.x + cx + rx),
     y: Math.round(comp.y + cy + ry),
   };
+}
+
+/** Components in paint order: breadboards at the bottom, so parts placed on one stay visible and clickable. */
+export function sortForDrawing(components: CircuitComponent[]): CircuitComponent[] {
+  const isBoard = (c: CircuitComponent) => c.type === 'breadboard';
+  return [...components.filter(isBoard), ...components.filter((c) => !isBoard(c))];
+}
+
+/** Pin nearest to a canvas point within `radius`, used when dropping a wire end. */
+export function findNearestPin(
+  components: CircuitComponent[],
+  pt: WirePoint,
+  radius: number,
+): { endpoint: WireEndpoint; pos: WirePoint } | null {
+  let best: { endpoint: WireEndpoint; pos: WirePoint } | null = null;
+  let bestDist = radius;
+  for (const comp of sortForDrawing(components)) {
+    for (const pin of getComponentSpec(comp).pins) {
+      const pos = getPinWorldPos(comp, pin.id, pin);
+      if (!pos) continue;
+      const dist = Math.hypot(pos.x - pt.x, pos.y - pt.y);
+      // Components drawn on top win ties.
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { endpoint: { componentId: comp.id, pinId: pin.id }, pos };
+      }
+    }
+  }
+  return best;
+}
+
+/** Moves one end of a wire to another pin. Returns the same wire if both ends would coincide. */
+export function reconnectWire(wire: CircuitWire, end: 'from' | 'to', target: WireEndpoint): CircuitWire {
+  const other = end === 'from' ? wire.to : wire.from;
+  if (other.componentId === target.componentId && other.pinId === target.pinId) return wire;
+  return { ...wire, [end]: target };
+}
+
+/**
+ * While a component's pins are over a breadboard, shifts it (by at most half a pitch per axis)
+ * so that its pins land exactly on the hole lattice.
+ */
+export function snapToBreadboard(
+  comp: CircuitComponent,
+  components: CircuitComponent[],
+): { x: number; y: number } {
+  if (comp.type === 'breadboard') return { x: comp.x, y: comp.y };
+  const pins = getComponentSpec(comp).pins.map((p) => getPinWorldPos(comp, p.id, p)!);
+  for (let i = components.length - 1; i >= 0; i--) {
+    const board = components[i];
+    if (board.type !== 'breadboard' || board.id === comp.id) continue;
+    const holes = getComponentSpec(board).pins;
+    const a = getPinWorldPos(board, holes[0].id, holes[0])!;
+    const b = getPinWorldPos(board, holes[holes.length - 1].id, holes[holes.length - 1])!;
+    const half = PIN_PITCH / 2;
+    const over = pins.find(
+      (p) =>
+        p.x >= Math.min(a.x, b.x) - half &&
+        p.x <= Math.max(a.x, b.x) + half &&
+        p.y >= Math.min(a.y, b.y) - half &&
+        p.y <= Math.max(a.y, b.y) + half,
+    );
+    if (!over) continue;
+    const delta = (hole: number, pin: number) => {
+      const d = hole - pin;
+      return d - Math.round(d / PIN_PITCH) * PIN_PITCH;
+    };
+    return { x: comp.x + delta(a.x, over.x), y: comp.y + delta(a.y, over.y) };
+  }
+  return { x: comp.x, y: comp.y };
 }
 
 export interface ButtonBounceStep {

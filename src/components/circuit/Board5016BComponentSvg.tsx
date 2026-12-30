@@ -159,7 +159,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             stroke={selStroke ?? '#0c4a6e'}
             strokeWidth={selW}
           />
-          <rect x={4} y={10} width={10} height={34} rx={2} fill="#0f172a" />
+          <rect x={4} y={6} width={10} height={42} rx={2} fill="#0f172a" />
           <circle cx={60} cy={27} r={16} fill="#0f172a" stroke="#334155" strokeWidth={1.5} />
           <circle cx={60} cy={27} r={5} fill="#1e293b" stroke="#64748b" strokeWidth={1} />
           <circle cx={22} cy={13} r={2.8} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.6} />
@@ -185,7 +185,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
     case 'led_strip8': {
       const canLight = simActive && isModuleActive;
       return (
-        <g opacity={powered ? 1 : 0.72}>
+        <g opacity={powered ? 1 : 0.72} transform="translate(0 4)">
           <rect
             x={10}
             y={4}
@@ -196,8 +196,8 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             stroke={selStroke ?? '#14532d'}
             strokeWidth={selW}
           />
-          <rect x={4} y={6} width={10} height={24} rx={2} fill="#0f172a" />
-          <circle cx={16} cy={9} r={2.3} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
+          <rect x={4} y={-3} width={10} height={42} rx={2} fill="#0f172a" />
+          <circle cx={16.5} cy={8} r={2.3} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           {Array.from({ length: 8 }).map((_, idx) => {
             const hex = canLight ? board5016B.stripPixels[idx] ?? '#1e293b' : '#334155';
             const isLit = canLight && hex !== '#1e293b' && hex !== '#000000';
@@ -328,7 +328,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             stroke={selStroke ?? '#7f1d1d'}
             strokeWidth={selW}
           />
-          <rect x={4} y={8} width={10} height={38} rx={2} fill="#0f172a" />
+          <rect x={4} y={-1} width={10} height={56} rx={2} fill="#0f172a" />
           <circle cx={21} cy={13} r={2.6} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <rect x={36} y={12} width={22} height={18} rx={2} fill="#2563eb" stroke="#1e3a8a" strokeWidth={1} />
           <circle cx={47} cy={21} r={3.5} fill="#eab308" />
@@ -358,7 +358,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             stroke={selStroke ?? '#0c4a6e'}
             strokeWidth={selW}
           />
-          <rect x={4} y={8} width={10} height={40} rx={2} fill="#0f172a" />
+          <rect x={4} y={0} width={10} height={56} rx={2} fill="#0f172a" />
           <circle cx={21} cy={13} r={2.6} fill={pwrLedFill} stroke="#0f172a" strokeWidth={0.5} />
           <rect x={28} y={16} width={18} height={24} rx={2} fill="#1e293b" stroke="#64748b" strokeWidth={1} />
           <circle cx={82} cy={24} r={10} fill={`rgba(250, 204, 21, ${powered ? 0.2 + sunGlow * 0.75 : 0.08})`} stroke="#fde047" strokeWidth={1.2} />

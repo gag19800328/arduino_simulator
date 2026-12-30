@@ -12,7 +12,10 @@ import {
   buildHoldPolyline,
   collectWaveformChannels,
   computeNumericRange,
+  WAVEFORM_TIME_PER_DIV_MS,
+  buildLogicSegments,
   computeSampleXPositions,
+  computeWaveformTimeWindow,
   extractWaveformSample,
   findNearestSampleIndex,
   getWaveformZoom,
@@ -100,20 +103,86 @@ describe('waveformUtils', () => {
     expect(range.max).toBeGreaterThanOrEqual(255);
   });
 
-  it('Improvement #5: spaces samples proportionally in time mode (10:1 for 1000ms vs 100ms)', () => {
+  it('spaces samples evenly in step mode and proportionally to simulated time in time mode', () => {
     const samples = [
       { step: 1, millis: 0, values: { 'pin:13': 1 } },
       { step: 2, millis: 1000, values: { 'pin:13': 0 } },
       { step: 3, millis: 1100, values: { 'pin:13': 1 } },
     ];
 
-    const stepXs = computeSampleXPositions(samples, 'step', 0, 1100);
+    const stepXs = computeSampleXPositions(samples, 0, 1100);
     expect(stepXs).toEqual([0, 550, 1100]);
+    expect(findNearestSampleIndex(stepXs, 500)).toBe(1);
 
-    const timeXs = computeSampleXPositions(samples, 'time', 0, 1100);
-    expect(timeXs).toEqual([0, 1000, 1100]);
-    expect(findNearestSampleIndex(timeXs, 960)).toBe(1);
-    expect(findNearestSampleIndex(timeXs, 1080)).toBe(2);
+    // 100 ms/div shows 1000 ms: HIGH for the first 1000 ms, then 100 ms LOW.
+    const segments = buildLogicSegments(samples, 'pin:13', { startMs: 100, spanMs: 1000 }, 1);
+    expect(segments).toEqual([
+      { startMs: 100, endMs: 1000, level: 1, duty: 1 },
+      { startMs: 1000, endMs: 1100, level: 0, duty: 0 },
+    ]);
+  });
+
+  describe('PWM in time mode', () => {
+    const pwm = (pin: string, step: number, millis: number, value: number) => ({
+      step,
+      millis,
+      values: { [`pin:${pin}`]: value },
+      pwmChannels: [`pin:${pin}`],
+    });
+
+    it('records which pins are driven by analogWrite', () => {
+      const sample = extractWaveformSample(
+        makeSnapshot({
+          pins: {
+            '9': { pin: '9', mode: 'PWM', value: 128 },
+            '13': { pin: '13', mode: 'OUTPUT', value: 1 },
+          },
+        }),
+      );
+      expect(sample.pwmChannels).toEqual(['pin:9']);
+    });
+
+    it('expands PWM into cycles at the pin frequency and duty', () => {
+      const samples = [pwm('9', 1, 0, 64), pwm('9', 2, 100, 64)];
+      const segs = buildLogicSegments(samples, 'pin:9', { startMs: 0, spanMs: 10 }, 0.01);
+      const rises = segs.filter((s) => s.level === 1).map((s) => s.startMs);
+      expect(rises[1] - rises[0]).toBeCloseTo(1000 / 490, 6);
+      expect(segs[0].endMs).toBeCloseTo((64 / 255) * (1000 / 490), 6);
+      // Neighbouring segments share exact edges, which is what draws the vertical transitions.
+      segs.slice(1).forEach((s, i) => expect(s.startMs).toBe(segs[i].endMs));
+
+      const fast = buildLogicSegments(
+        [pwm('5', 1, 0, 64), pwm('5', 2, 100, 64)], 'pin:5', { startMs: 0, spanMs: 10 }, 0.01);
+      expect(fast.filter((s) => s.level === 1)[1].startMs).toBeCloseTo(1000 / 980, 6);
+    });
+
+    it('uses steady levels at 0/255 and a band when cycles are denser than the pixels', () => {
+      const samples = [pwm('9', 1, 0, 0), pwm('9', 2, 10, 255), pwm('9', 3, 20, 51), pwm('9', 4, 30, 51)];
+      expect(buildLogicSegments(samples, 'pin:9', { startMs: 0, spanMs: 1000 }, 5)).toEqual([
+        { startMs: 0, endMs: 10, level: 0, duty: 0 },
+        { startMs: 10, endMs: 20, level: 1, duty: 1 },
+        { startMs: 20, endMs: 30, level: 'band', duty: 0.2 },
+      ]);
+    });
+
+    it('offers 1 µs to 100 ms per division and keeps a PWM edge in view on short timebases', () => {
+      expect([...WAVEFORM_TIME_PER_DIV_MS]).toEqual([0.001, 0.01, 0.1, 1, 10, 100]);
+      const samples = [pwm('9', 1, 0, 128), pwm('9', 2, 500, 128)];
+      for (const perDiv of WAVEFORM_TIME_PER_DIV_MS) {
+        const win = computeWaveformTimeWindow(samples, perDiv, null, ['pin:9']);
+        expect(win.spanMs).toBeCloseTo(perDiv * 10, 9);
+        const segs = buildLogicSegments(samples, 'pin:9', win, win.spanMs / 200);
+        expect(segs.length).toBeGreaterThan(0);
+        if (perDiv <= 10) expect(segs.length).toBeGreaterThan(1);
+      }
+    });
+
+    it('clamps panning to the recorded range', () => {
+      const samples = [pwm('9', 1, 100, 128), pwm('9', 2, 500, 128)];
+      expect(computeWaveformTimeWindow(samples, 1, -999).startMs).toBe(100);
+      expect(computeWaveformTimeWindow(samples, 1, 9999).startMs).toBe(490);
+      expect(computeWaveformTimeWindow(samples, 100, 9999).startMs).toBe(100);
+    });
   });
 
   it('zooms waveform viewport around cursor anchor and clamps bounds', () => {
@@ -161,7 +230,7 @@ describe('waveformUtils', () => {
       { step: 3, millis: 1000, values: { 'pin:13': 1 } },
     ];
     // Viewing [0.25, 0.75] across plotW=500 starting at padLeft=50
-    const xs = computeSampleXPositions(samples, 'time', 50, 500, { start: 0.25, end: 0.75 });
+    const xs = computeSampleXPositions(samples, 50, 500, { start: 0.25, end: 0.75 });
     expect(xs[0]).toBeCloseTo(-200, 5);
     expect(xs[1]).toBeCloseTo(300, 5);
     expect(xs[2]).toBeCloseTo(800, 5);

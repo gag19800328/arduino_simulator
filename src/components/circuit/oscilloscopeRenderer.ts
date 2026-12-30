@@ -10,7 +10,9 @@ import {
 } from '../../circuit/oscilloscopeEngine';
 
 export const DSO_PAD_LEFT = 32;
-export const DSO_PAD_RIGHT = 32;
+/** Room for the trigger marker plus the selected channel's voltage scale. */
+export const DSO_PAD_RIGHT = 84;
+const DSO_SCALE_X = 32; // scale position, measured from the right edge of the graticule
 export const DSO_PAD_TOP = 24;
 export const DSO_PAD_BOTTOM = 24;
 
@@ -97,6 +99,99 @@ export interface RenderDsoOptions {
   frame: ScopeFrame;
   settings: ScopeSettings;
   connected: boolean[];
+  selectedChannel: number;
+}
+
+/** Y of a channel's 0 V marker on the left bezel, kept on screen when the baseline is outside. */
+export function dsoBaselineMarkerY(offsetDiv: number, layout: DsoLayout): number {
+  return Math.max(
+    layout.padTop,
+    Math.min(layout.padTop + layout.plotH, layout.centerY - offsetDiv * layout.divH),
+  );
+}
+
+/** Channel offset (in divisions) after dragging it vertically by `dy` pixels. */
+export function dragOffsetDiv(origOffsetDiv: number, dy: number, layout: DsoLayout): number {
+  const next = Math.round((origOffsetDiv - dy / layout.divH) * 20) / 20;
+  return Math.max(-SCOPE_V_DIVS / 2, Math.min(SCOPE_V_DIVS / 2, next));
+}
+
+/** Channel under the pointer: its left-bezel marker, or the trace itself inside the graticule. */
+export function hitTestDsoChannel(
+  x: number,
+  y: number,
+  frame: ScopeFrame | null,
+  settings: ScopeSettings,
+  selectedChannel: number,
+  layout: DsoLayout,
+): number | null {
+  const onMarker = x < layout.padLeft;
+  if (!onMarker && (!frame || x > layout.padLeft + layout.plotW)) return null;
+  let best: number | null = null;
+  let bestDist = 9;
+  settings.channels.forEach((cfg, i) => {
+    if (!cfg.enabled) return;
+    let dist = Infinity;
+    if (onMarker) {
+      dist = Math.abs(y - dsoBaselineMarkerY(cfg.offsetDiv, layout));
+    } else {
+      const samples = frame?.channels[i];
+      if (!samples || samples.length < 2) return;
+      // Cover the vertical stretch the trace spans around the pointer so edges can be grabbed too.
+      const at = ((x - layout.padLeft) / layout.plotW) * (samples.length - 1);
+      const from = Math.max(0, Math.floor(at) - 2);
+      const to = Math.min(samples.length - 1, Math.ceil(at) + 2);
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (let k = from; k <= to; k++) {
+        const ty = voltageToDsoY(samples[k], cfg.voltsPerDiv, cfg.offsetDiv, layout);
+        top = Math.min(top, ty);
+        bottom = Math.max(bottom, ty);
+      }
+      dist = y < top ? top - y : y > bottom ? y - bottom : 0;
+    }
+    // Overlapping channels: the selected one wins ties.
+    if (dist < bestDist || (dist === bestDist && i === selectedChannel)) {
+      best = i;
+      bestDist = dist;
+    }
+  });
+  return best;
+}
+
+/** Voltage scale of the selected channel at the far right, one label per V/div. */
+function drawVoltageScale(
+  ctx: CanvasRenderingContext2D,
+  channel: number,
+  voltsPerDiv: number,
+  offsetDiv: number,
+  layout: DsoLayout,
+): void {
+  const color = dsoChannelColor(channel);
+  const x = layout.padLeft + layout.plotW + DSO_SCALE_X;
+  const bottom = layout.padTop + layout.plotH;
+  const decimals = voltsPerDiv >= 1 ? 0 : voltsPerDiv >= 0.1 ? 1 : 2;
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 0.5, layout.padTop);
+  ctx.lineTo(x + 0.5, bottom);
+  const first = Math.ceil(-SCOPE_V_DIVS / 2 - offsetDiv - 1e-9);
+  const last = Math.floor(SCOPE_V_DIVS / 2 - offsetDiv + 1e-9);
+  ctx.font = 'bold 9.5px Consolas, monospace';
+  ctx.textAlign = 'left';
+  for (let k = first; k <= last; k++) {
+    const y = voltageToDsoY(k * voltsPerDiv, voltsPerDiv, offsetDiv, layout);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (k === 0 ? 8 : 5), y);
+    if (layout.divH >= 11 || k % 2 === 0) {
+      ctx.fillText(`${(k * voltsPerDiv).toFixed(decimals)}V`, x + 10, y + 3);
+    }
+  }
+  ctx.stroke();
+  ctx.fillText(`CH${channel + 1}`, x + 10, layout.padTop - 10);
 }
 
 function drawTrace(
@@ -138,6 +233,7 @@ export function renderOscilloscopeCanvas({
   frame,
   settings,
   connected,
+  selectedChannel,
 }: RenderDsoOptions): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -311,11 +407,9 @@ export function renderOscilloscopeCanvas({
   }
 
   // Left bezel channel baseline markers (1▶, 2▶, …)
-  const drawLeftMarker = (label: string, offsetDiv: number, color: string) => {
-    const my = Math.max(
-      layout.padTop,
-      Math.min(layout.padTop + layout.plotH, layout.centerY - offsetDiv * layout.divH),
-    );
+  const drawLeftMarker = (index: number, offsetDiv: number) => {
+    const color = dsoChannelColor(index);
+    const my = dsoBaselineMarkerY(offsetDiv, layout);
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(layout.padLeft - 2, my);
@@ -325,14 +419,24 @@ export function renderOscilloscopeCanvas({
     ctx.lineTo(layout.padLeft - 14, my + 6);
     ctx.closePath();
     ctx.fill();
+    if (index === selectedChannel) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 9px Consolas, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(label, layout.padLeft - 19, my + 3);
+    ctx.fillText(String(index + 1), layout.padLeft - 19, my + 3);
   };
   settings.channels.forEach((cfg, i) => {
-    if (cfg.enabled) drawLeftMarker(String(i + 1), cfg.offsetDiv, dsoChannelColor(i));
+    if (cfg.enabled && i !== selectedChannel) drawLeftMarker(i, cfg.offsetDiv);
   });
+  const selected = settings.channels[selectedChannel];
+  if (selected?.enabled) {
+    drawLeftMarker(selectedChannel, selected.offsetDiv); // last, so it stays on top
+    drawVoltageScale(ctx, selectedChannel, selected.voltsPerDiv, selected.offsetDiv, layout);
+  }
 
   // Right bezel trigger marker (◀T)
   const clampedTrigY = Math.max(layout.padTop, Math.min(layout.padTop + layout.plotH, trigY));
@@ -421,6 +525,6 @@ export function renderOscilloscopeCanvas({
   if (showHint) {
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'right';
-    ctx.fillText('滾輪調整 Time/div · 拖曳游標或橘色 T 箭頭', layout.padLeft + layout.plotW, bottomY);
+    ctx.fillText('滾輪調整 Time/div · 拖曳波形或左側標記可位移', layout.padLeft + layout.plotW, bottomY);
   }
 }

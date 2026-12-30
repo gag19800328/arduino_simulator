@@ -18,7 +18,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     state: {
       components: [
         { id: 'uno_1', type: 'arduino_uno', x: 36, y: 120 },
-        { id: 'bb_1', type: 'breadboard', x: 396, y: 144 },
+        { id: 'bb_1', type: 'breadboard', x: 396, y: 144, breadboardSize: '400' },
         { id: 'res_1', type: 'resistor', x: 468, y: 66, resistance: 220, rotation: 0 },
         { id: 'led_1', type: 'led', x: 586, y: 40, ledColor: 'red' },
       ],
@@ -63,8 +63,8 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     state: {
       components: [
         { id: 'uno_1', type: 'arduino_uno', x: 32, y: 130 },
-        { id: 'bb_1', type: 'breadboard', x: 390, y: 140 },
-        { id: 'btn_1', type: 'button', x: 426, y: 356, pressed: false },
+        { id: 'bb_1', type: 'breadboard', x: 390, y: 140, breadboardSize: '400' },
+        { id: 'btn_1', type: 'button', x: 426, y: 430, pressed: false },
         { id: 'res_1', type: 'resistor', x: 510, y: 66, resistance: 220, rotation: 0 },
         { id: 'led_1', type: 'led', x: 634, y: 40, ledColor: 'green' },
       ],
@@ -121,7 +121,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     state: {
       components: [
         { id: 'nano_1', type: 'arduino_nano', x: 56, y: 156 },
-        { id: 'bb_1', type: 'breadboard', x: 360, y: 120 },
+        { id: 'bb_1', type: 'breadboard', x: 360, y: 120, breadboardSize: '400' },
         { id: 'res_1', type: 'resistor', x: 430, y: 46, resistance: 220, rotation: 0 },
         { id: 'led_1', type: 'led', x: 560, y: 24, ledColor: 'blue' },
       ],
@@ -181,21 +181,21 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: '5V' },
           to: { componentId: 'hall_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 474, y: 144 }, { x: 638, y: 144 }, { x: 638, y: 70 }],
+          waypoints: [{ x: 474, y: 144 }, { x: 638, y: 144 }, { x: 638, y: 68 }],
         },
         {
           id: 'w5016_5v_light',
           from: { componentId: 'hall_5016', pinId: 'VCC' },
           to: { componentId: 'light_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 638, y: 70 }, { x: 638, y: 138 }],
+          waypoints: [{ x: 638, y: 68 }, { x: 638, y: 133 }],
         },
         {
           id: 'w5016_5v_dht',
           from: { componentId: 'light_5016', pinId: 'VCC' },
           to: { componentId: 'dht_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 638, y: 138 }, { x: 638, y: 252 }],
+          waypoints: [{ x: 638, y: 133 }, { x: 638, y: 252 }],
         },
         {
           id: 'w5016_5v_joy',
@@ -209,42 +209,42 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'dht_5016', pinId: 'VCC' },
           to: { componentId: 'oled_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 638, y: 252 }, { x: 638, y: 314 }, { x: 458, y: 314 }],
+          waypoints: [{ x: 638, y: 252 }, { x: 638, y: 314 }, { x: 460, y: 314 }],
         },
         {
           id: 'w5016_5v_strip',
           from: { componentId: 'oled_5016', pinId: 'VCC' },
           to: { componentId: 'strip_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 458, y: 314 }, { x: 258, y: 314 }, { x: 258, y: 274 }],
+          waypoints: [{ x: 460, y: 314 }, { x: 258, y: 314 }, { x: 258, y: 274 }],
         },
         {
           id: 'w5016_5v_bz',
           from: { componentId: 'strip_5016', pinId: 'VCC' },
           to: { componentId: 'buzzer_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 258, y: 274 }, { x: 258, y: 200 }],
+          waypoints: [{ x: 258, y: 274 }, { x: 258, y: 199 }],
         },
         {
           id: 'w5016_5v_mx',
           from: { componentId: 'strip_5016', pinId: 'VCC' },
           to: { componentId: 'matrix_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 216, y: 274 }, { x: 216, y: 364 }],
+          waypoints: [{ x: 216, y: 274 }, { x: 216, y: 368 }],
         },
         {
           id: 'w5016_5v_ultra',
           from: { componentId: 'matrix_5016', pinId: 'VCC' },
           to: { componentId: 'ultra_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 216, y: 364 }, { x: 216, y: 464 }, { x: 68, y: 464 }],
+          waypoints: [{ x: 216, y: 368 }, { x: 216, y: 464 }, { x: 71, y: 464 }],
         },
         {
           id: 'w5016_5v_servo',
           from: { componentId: 'ultra_5016', pinId: 'VCC' },
           to: { componentId: 'servo_5016', pinId: 'VCC' },
           color: '#ef4444',
-          waypoints: [{ x: 68, y: 464 }, { x: 14, y: 464 }, { x: 14, y: 228 }],
+          waypoints: [{ x: 71, y: 464 }, { x: 14, y: 464 }, { x: 14, y: 228 }],
         },
 
         // ==========================================
@@ -255,21 +255,21 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'GND_BOT' },
           to: { componentId: 'hall_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 488, y: 150 }, { x: 628, y: 150 }, { x: 628, y: 58 }],
+          waypoints: [{ x: 488, y: 150 }, { x: 628, y: 150 }, { x: 628, y: 54 }],
         },
         {
           id: 'w5016_gnd_light',
           from: { componentId: 'hall_5016', pinId: 'GND' },
           to: { componentId: 'light_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 628, y: 58 }, { x: 628, y: 149 }],
+          waypoints: [{ x: 628, y: 54 }, { x: 628, y: 147 }],
         },
         {
           id: 'w5016_gnd_dht',
           from: { componentId: 'light_5016', pinId: 'GND' },
           to: { componentId: 'dht_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 628, y: 149 }, { x: 628, y: 266 }],
+          waypoints: [{ x: 628, y: 147 }, { x: 628, y: 266 }],
         },
         {
           id: 'w5016_gnd_joy',
@@ -283,42 +283,42 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'dht_5016', pinId: 'GND' },
           to: { componentId: 'oled_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 628, y: 266 }, { x: 628, y: 322 }, { x: 440, y: 322 }],
+          waypoints: [{ x: 628, y: 266 }, { x: 628, y: 322 }, { x: 446, y: 322 }],
         },
         {
           id: 'w5016_gnd_strip',
           from: { componentId: 'oled_5016', pinId: 'GND' },
           to: { componentId: 'strip_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 440, y: 322 }, { x: 250, y: 322 }, { x: 250, y: 294 }],
+          waypoints: [{ x: 446, y: 322 }, { x: 250, y: 322 }, { x: 250, y: 302 }],
         },
         {
           id: 'w5016_gnd_bz',
           from: { componentId: 'strip_5016', pinId: 'GND' },
           to: { componentId: 'buzzer_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 250, y: 294 }, { x: 250, y: 226 }],
+          waypoints: [{ x: 250, y: 302 }, { x: 250, y: 227 }],
         },
         {
           id: 'w5016_gnd_mx',
           from: { componentId: 'strip_5016', pinId: 'GND' },
           to: { componentId: 'matrix_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 206, y: 294 }, { x: 206, y: 380 }],
+          waypoints: [{ x: 206, y: 302 }, { x: 206, y: 382 }],
         },
         {
           id: 'w5016_gnd_ultra',
           from: { componentId: 'matrix_5016', pinId: 'GND' },
           to: { componentId: 'ultra_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 206, y: 380 }, { x: 206, y: 474 }, { x: 116, y: 474 }],
+          waypoints: [{ x: 206, y: 382 }, { x: 206, y: 474 }, { x: 113, y: 474 }],
         },
         {
           id: 'w5016_gnd_servo',
           from: { componentId: 'ultra_5016', pinId: 'GND' },
           to: { componentId: 'servo_5016', pinId: 'GND' },
           color: '#1e293b',
-          waypoints: [{ x: 116, y: 474 }, { x: 22, y: 474 }, { x: 22, y: 242 }],
+          waypoints: [{ x: 113, y: 474 }, { x: 22, y: 474 }, { x: 22, y: 242 }],
         },
 
         // ==========================================
@@ -353,7 +353,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'D4' },
           to: { componentId: 'strip_5016', pinId: 'DIN' },
           color: '#22c55e',
-          waypoints: [{ x: 446, y: 38 }, { x: 242, y: 38 }, { x: 242, y: 284 }],
+          waypoints: [{ x: 446, y: 38 }, { x: 242, y: 38 }, { x: 242, y: 288 }],
         },
         // 溫濕度 (D5 -> DATA)
         {
@@ -377,14 +377,14 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'D10' },
           to: { componentId: 'matrix_5016', pinId: 'CS' },
           color: '#eab308',
-          waypoints: [{ x: 362, y: 16 }, { x: 196, y: 16 }, { x: 196, y: 412 }],
+          waypoints: [{ x: 362, y: 16 }, { x: 196, y: 16 }, { x: 196, y: 410 }],
         },
         {
           id: 'w5016_mx_clk',
           from: { componentId: 'nano_5016', pinId: 'D11' },
           to: { componentId: 'matrix_5016', pinId: 'CLK' },
           color: '#22c55e',
-          waypoints: [{ x: 348, y: 12 }, { x: 188, y: 12 }, { x: 188, y: 428 }],
+          waypoints: [{ x: 348, y: 12 }, { x: 188, y: 12 }, { x: 188, y: 424 }],
         },
         {
           id: 'w5016_mx_din',
@@ -399,14 +399,14 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'A2' },
           to: { componentId: 'ultra_5016', pinId: 'TRIG' },
           color: '#f97316',
-          waypoints: [{ x: 390, y: 146 }, { x: 170, y: 146 }, { x: 170, y: 422 }, { x: 84, y: 422 }],
+          waypoints: [{ x: 390, y: 146 }, { x: 170, y: 146 }, { x: 170, y: 422 }, { x: 85, y: 422 }],
         },
         {
           id: 'w5016_us_echo',
           from: { componentId: 'nano_5016', pinId: 'A3' },
           to: { componentId: 'ultra_5016', pinId: 'ECHO' },
           color: '#3b82f6',
-          waypoints: [{ x: 404, y: 152 }, { x: 176, y: 152 }, { x: 176, y: 430 }, { x: 100, y: 430 }],
+          waypoints: [{ x: 404, y: 152 }, { x: 176, y: 152 }, { x: 176, y: 430 }, { x: 99, y: 430 }],
         },
         // 霍爾 (A6 -> AO)
         {
@@ -414,7 +414,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'A6' },
           to: { componentId: 'hall_5016', pinId: 'AO' },
           color: '#ec4899',
-          waypoints: [{ x: 446, y: 156 }, { x: 608, y: 156 }, { x: 608, y: 46 }],
+          waypoints: [{ x: 446, y: 156 }, { x: 608, y: 156 }, { x: 608, y: 40 }],
         },
         // I2C: 光照度 & OLED (A4=SDA, A5=SCL)
         {
@@ -422,28 +422,28 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           from: { componentId: 'nano_5016', pinId: 'A4' },
           to: { componentId: 'light_5016', pinId: 'SDA' },
           color: '#22c55e',
-          waypoints: [{ x: 418, y: 171 }],
+          waypoints: [{ x: 418, y: 175 }],
         },
         {
           id: 'w5016_i2c_scl_l',
           from: { componentId: 'nano_5016', pinId: 'A5' },
           to: { componentId: 'light_5016', pinId: 'SCL' },
           color: '#eab308',
-          waypoints: [{ x: 432, y: 160 }],
+          waypoints: [{ x: 432, y: 161 }],
         },
         {
           id: 'w5016_i2c_sda_o',
           from: { componentId: 'light_5016', pinId: 'SDA' },
           to: { componentId: 'oled_5016', pinId: 'SDA' },
           color: '#22c55e',
-          waypoints: [{ x: 616, y: 171 }, { x: 616, y: 336 }, { x: 494, y: 336 }],
+          waypoints: [{ x: 616, y: 175 }, { x: 616, y: 336 }, { x: 488, y: 336 }],
         },
         {
           id: 'w5016_i2c_scl_o',
           from: { componentId: 'light_5016', pinId: 'SCL' },
           to: { componentId: 'oled_5016', pinId: 'SCL' },
           color: '#eab308',
-          waypoints: [{ x: 606, y: 160 }, { x: 606, y: 329 }, { x: 476, y: 329 }],
+          waypoints: [{ x: 606, y: 161 }, { x: 606, y: 329 }, { x: 474, y: 329 }],
         },
         // 搖桿 (SW=D7, VRX=A0, VRY=A1)
         {
@@ -477,7 +477,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     state: {
       components: [
         { id: 'uno_1', type: 'arduino_uno', x: 44, y: 120 },
-        { id: 'bb_1', type: 'breadboard', x: 400, y: 132 },
+        { id: 'bb_1', type: 'breadboard', x: 400, y: 132, breadboardSize: '400' },
       ],
       wires: [],
     },

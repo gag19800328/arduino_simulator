@@ -2,6 +2,7 @@ import React from 'react';
 import { Activity, Minus, Pause, Play, Plus, RotateCw, Square, StepForward, Trash2 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../../circuit/circuitPresets';
 import {
+  BREADBOARD_SIZES,
   LED_COLOR_MAP,
   POT_PRESETS,
   RESISTOR_PRESETS,
@@ -9,10 +10,12 @@ import {
   SCOPE_MIN_CHANNELS,
   WIRE_COLOR_PRESETS,
   formatResistance,
+  getBreadboardSize,
   getPotPosition,
   getPotTotalResistance,
   getPotWiperResistance,
   getScopeChannelCount,
+  type BreadboardSize,
   type CircuitComponent,
   type CircuitWire,
   type LedColorName,
@@ -37,6 +40,7 @@ interface CircuitToolbarProps {
   onChangeLedColor: (compId: string, color: LedColorName) => void;
   onUpdateComponentProp?: (compId: string, patch: Partial<CircuitComponent>) => void;
   onChangeScopeChannels?: (compId: string, count: number) => void;
+  onChangeBreadboardSize?: (compId: string, size: BreadboardSize) => void;
   onRotateSelected: () => void;
   onFlipHorizontal?: () => void;
   onFlipVertical?: () => void;
@@ -63,6 +67,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onChangeLedColor,
   onUpdateComponentProp,
   onChangeScopeChannels,
+  onChangeBreadboardSize,
   onRotateSelected,
   onFlipHorizontal,
   onFlipVertical,
@@ -196,6 +201,23 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                 {RESISTOR_PRESETS.map((r) => (
                   <option key={r} value={r}>
                     {formatResistance(r)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {selectedComp?.type === 'breadboard' && onChangeBreadboardSize && (
+              <select
+                className="circuit-select small"
+                style={{ maxWidth: 'none' }}
+                value={getBreadboardSize(selectedComp)}
+                aria-label="麵包板尺寸"
+                title="麵包板尺寸（縮小時會移除接在已不存在孔位上的接線）"
+                onChange={(e) => onChangeBreadboardSize(selectedComp.id, e.target.value as BreadboardSize)}
+              >
+                {(Object.keys(BREADBOARD_SIZES) as BreadboardSize[]).map((size) => (
+                  <option key={size} value={size}>
+                    {BREADBOARD_SIZES[size].label}
                   </option>
                 ))}
               </select>

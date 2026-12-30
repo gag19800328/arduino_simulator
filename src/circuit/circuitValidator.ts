@@ -1,4 +1,7 @@
 import {
+  BREADBOARD_DEFAULT_SIZE,
+  BREADBOARD_SIZES,
+  type BreadboardSize,
   COMPONENT_SPECS,
   LED_COLOR_MAP,
   SCOPE_MAX_CHANNELS,
@@ -26,6 +29,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Strictly validates an untrusted circuit payload (from .json project file or localStorage)
  * before allowing it into React state or the circuit solver (BUG-05).
  */
+/**
+ * Breadboards saved before sizes existed had rows A–D above and E–H below the centre gap.
+ * Current boards have A–E above and F–J below, so the lower bank moves down one letter
+ * to stay on the same side of the gap (and therefore on the same net).
+ */
+function upgradeLegacyBreadboardPin(pinId: string): string {
+  const m = /^([e-h])(\d+)$/.exec(pinId);
+  return m ? `${String.fromCharCode(m[1].charCodeAt(0) + 1)}${m[2]}` : pinId;
+}
+
 export function validateCircuitState(raw: unknown): CircuitValidationResult {
   if (!isPlainObject(raw)) {
     return { ok: false, error: '無效的電路資料格式：必須為物件' };
@@ -36,6 +49,7 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
 
   const components: CircuitComponent[] = [];
   const compById = new Map<string, CircuitComponent>();
+  const legacyBreadboards = new Set<string>();
 
   for (let i = 0; i < raw.components.length; i++) {
     const item = raw.components[i];
@@ -82,6 +96,14 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
     }
 
     if (
+      item.breadboardSize !== undefined &&
+      (typeof item.breadboardSize !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(BREADBOARD_SIZES, item.breadboardSize))
+    ) {
+      return { ok: false, error: `麵包板「${id}」尺寸無效：${String(item.breadboardSize)}` };
+    }
+
+    if (
       item.potPosition !== undefined &&
       (typeof item.potPosition !== 'number' ||
         !Number.isFinite(item.potPosition) ||
@@ -124,6 +146,8 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       }
     }
 
+    if (type === 'breadboard' && item.breadboardSize === undefined) legacyBreadboards.add(id);
+
     const sanitized: CircuitComponent = {
       id,
       type: type as CircuitComponentType,
@@ -136,6 +160,9 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
       ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),
       ...(item.label !== undefined ? { label: item.label } : {}),
+      ...(type === 'breadboard'
+        ? { breadboardSize: (item.breadboardSize as BreadboardSize | undefined) ?? BREADBOARD_DEFAULT_SIZE }
+        : {}),
       ...(type === 'potentiometer' && item.potPosition !== undefined
         ? { potPosition: item.potPosition as number }
         : {}),
@@ -167,17 +194,20 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       return { ok: false, error: `接線「${id}」缺少端點資訊` };
     }
     const fromCompId = item.from.componentId;
-    const fromPinId = item.from.pinId;
+    const rawFromPinId = item.from.pinId;
     const toCompId = item.to.componentId;
-    const toPinId = item.to.pinId;
+    const rawToPinId = item.to.pinId;
     if (
       typeof fromCompId !== 'string' ||
-      typeof fromPinId !== 'string' ||
+      typeof rawFromPinId !== 'string' ||
       typeof toCompId !== 'string' ||
-      typeof toPinId !== 'string'
+      typeof rawToPinId !== 'string'
     ) {
       return { ok: false, error: `接線「${id}」端點型別無效` };
     }
+
+    const fromPinId = legacyBreadboards.has(fromCompId) ? upgradeLegacyBreadboardPin(rawFromPinId) : rawFromPinId;
+    const toPinId = legacyBreadboards.has(toCompId) ? upgradeLegacyBreadboardPin(rawToPinId) : rawToPinId;
 
     const fromComp = compById.get(fromCompId);
     const toComp = compById.get(toCompId);

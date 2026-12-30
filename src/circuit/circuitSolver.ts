@@ -179,6 +179,11 @@ class UnionFind {
   }
 }
 
+/** analogWrite() carrier frequency on Uno/Nano: Timer0 pins (5, 6) run at twice the rate of the others. */
+export function getPwmFrequencyHz(pin: string): number {
+  return pin === '5' || pin === '6' ? 980 : 490;
+}
+
 function nodeKey(compId: string, pinId: string): string {
   return `${compId}:${pinId}`;
 }
@@ -466,7 +471,7 @@ export function solveCircuitFromTopology(
           });
         } else if (state.mode === 'PWM') {
           const duty = Math.max(0, Math.min(255, state.value)) / 255;
-          const freq = ref.arduinoPin === '5' || ref.arduinoPin === '6' ? 980 : 490;
+          const freq = getPwmFrequencyHz(ref.arduinoPin);
           const periodic: PeriodicSignalDesc = {
             kind: 'pwm',
             highVoltage: 5,
