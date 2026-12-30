@@ -383,7 +383,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         <title>
           {`可變電阻 ${formatResistance(getPotTotalResistance(comp))}：1–2 腳 ${formatResistance(
             getPotWiperResistance(comp),
-          )}（選取後以滑鼠滾輪轉動，向上為順時針）`}
+          )}（選取後游標停在元件上滾動滑鼠滾輪轉動，向上為順時針）`}
         </title>
         {[12, 30, 48].map((x) => (
           <line key={x} x1={x} y1={46} x2={x} y2={60} stroke="#cbd5e1" strokeWidth={3} />

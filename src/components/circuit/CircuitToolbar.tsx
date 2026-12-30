@@ -239,7 +239,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                   {onUpdateComponentProp && (
                     <label
                       className="circuit-sensor-slider"
-                      title="旋鈕位置；選取可變電阻後，滑鼠滾輪向上為順時針（Ctrl/⌘ + 滾輪仍為縮放）"
+                      title="旋鈕位置；選取可變電阻後，游標停在可變電阻上滾動滑鼠滾輪即可轉動（向上為順時針）"
                     >
                       1–2 腳 <b className="circuit-pot-readout">{formatResistance(getPotWiperResistance(selectedComp))}</b>
                       <input

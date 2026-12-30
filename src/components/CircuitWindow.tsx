@@ -176,9 +176,14 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       if (!svg) return;
       e.preventDefault();
 
-      // A selected potentiometer takes the wheel: up = clockwise. Ctrl/⌘ + wheel still zooms.
+      // Wheel over the selected potentiometer turns its knob: up = clockwise.
+      // Anywhere else (or with Ctrl/⌘ held) the wheel zooms as usual.
       const potId = selectedPotIdRef.current;
-      if (potId && !e.ctrlKey && !e.metaKey) {
+      const hoveredCompId =
+        e.target instanceof Element
+          ? e.target.closest('.circuit-component-group')?.getAttribute('data-comp-id') ?? null
+          : null;
+      if (potId && hoveredCompId === potId && !e.ctrlKey && !e.metaKey) {
         let steps = 0;
         if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) {
           wheelAccumRef.current = 0;
