@@ -1,6 +1,8 @@
 import type { SimPinState } from '../simulator/arduinoSimulator';
 import {
   getComponentSpec,
+  getPotPosition,
+  getPotTotalResistance,
   LED_COLOR_MAP,
   type CircuitComponentType,
   type CircuitState,
@@ -264,6 +266,15 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
       if (n1 && n2) {
         addEdge(n1, n2, Math.max(1, comp.resistance ?? 220));
       }
+    } else if (comp.type === 'potentiometer') {
+      // Track split by the wiper: pin1–wiper = R·pos, wiper–pin3 = R·(1−pos)
+      const n1 = nodeToNet.get(nodeKey(comp.id, '1'));
+      const nw = nodeToNet.get(nodeKey(comp.id, '2'));
+      const n3 = nodeToNet.get(nodeKey(comp.id, '3'));
+      const total = getPotTotalResistance(comp);
+      const pos = getPotPosition(comp);
+      if (n1 && nw) addEdge(n1, nw, Math.max(1, total * pos));
+      if (nw && n3) addEdge(nw, n3, Math.max(1, total * (1 - pos)));
     } else if (comp.type === 'arduino_uno' || comp.type === 'arduino_nano') {
       for (const pin of spec.pins) {
         if (!pin.arduinoPin) continue;

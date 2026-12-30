@@ -3214,3 +3214,10 @@ body,
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.circuit-pot-readout {
+  display: inline-block;
+  min-width: 52px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  color: #fbbf24;
+}

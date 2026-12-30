@@ -6,7 +6,11 @@ import {
   getScopeChannelCount,
   scopeChannelPinId,
   formatResistance,
+  getPotPosition,
+  getPotTotalResistance,
+  getPotWiperResistance,
   getResistorBandColors,
+  POT_ROTATION_DEG,
   type CircuitComponent,
   type WireEndpoint,
 } from '../../circuit/circuitTypes';
@@ -350,6 +354,89 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         >
           {formatResistance(ohms)}
         </text>
+      </g>
+    );
+  } else if (comp.type === 'potentiometer') {
+    const pos = getPotPosition(comp);
+    const kx = 30;
+    const ky = 25;
+    const startDeg = -POT_ROTATION_DEG / 2;
+    const angle = startDeg + POT_ROTATION_DEG * pos;
+    const polar = (deg: number, r: number) => {
+      const rad = (deg * Math.PI) / 180;
+      return { x: kx + r * Math.sin(rad), y: ky - r * Math.cos(rad) };
+    };
+    const arcPath = (fromDeg: number, toDeg: number, r: number) => {
+      const a = polar(fromDeg, r);
+      const b = polar(toDeg, r);
+      const large = toDeg - fromDeg > 180 ? 1 : 0;
+      return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+    };
+    // Keep the value badge upright and readable whatever the rotation/flip of the part.
+    const rot = comp.rotation ?? 0;
+    const fx = comp.flipX ? -1 : 1;
+    const fy = comp.flipY ? -1 : 1;
+    const badgeY = -16;
+    const upright = `translate(${kx} ${badgeY}) scale(${fx} ${fy}) rotate(${-rot}) translate(${-kx} ${-badgeY})`;
+    body = (
+      <g>
+        <title>
+          {`可變電阻 ${formatResistance(getPotTotalResistance(comp))}：1–2 腳 ${formatResistance(
+            getPotWiperResistance(comp),
+          )}（選取後以滑鼠滾輪轉動，向上為順時針）`}
+        </title>
+        {[12, 30, 48].map((x) => (
+          <line key={x} x1={x} y1={46} x2={x} y2={60} stroke="#cbd5e1" strokeWidth={3} />
+        ))}
+        <rect
+          x={4}
+          y={2}
+          width={52}
+          height={46}
+          rx={5}
+          fill="#1d4ed8"
+          stroke={isSelected ? '#38bdf8' : '#1e3a8a'}
+          strokeWidth={isSelected ? 2.5 : 1.4}
+        />
+        <path d={arcPath(startDeg, -startDeg, 18)} fill="none" stroke="#1e3a8a" strokeWidth={3} strokeLinecap="round" />
+        {pos > 0.001 && (
+          <path d={arcPath(startDeg, angle, 18)} fill="none" stroke="#fbbf24" strokeWidth={3} strokeLinecap="round" />
+        )}
+        <circle cx={kx} cy={ky} r={13} fill="#e5e7eb" stroke="#94a3b8" strokeWidth={1.2} />
+        <g transform={`rotate(${angle} ${kx} ${ky})`}>
+          <rect x={kx - 1.6} y={ky - 11} width={3.2} height={22} rx={1.2} fill="#64748b" />
+          <circle cx={kx} cy={ky - 9} r={2} fill="#dc2626" />
+        </g>
+        {['1', '2', '3'].map((n, i) => (
+          <text
+            key={n}
+            x={12 + i * 18}
+            y={46}
+            fill="#dbeafe"
+            fontSize={7}
+            fontWeight={700}
+            textAnchor="middle"
+            fontFamily="monospace"
+          >
+            {n}
+          </text>
+        ))}
+        {isSelected && (
+          <g transform={upright} pointerEvents="none">
+            <rect x={kx - 34} y={badgeY - 11} width={68} height={16} rx={4} fill="#0f172a" stroke="#fbbf24" strokeWidth={1.2} />
+            <text
+              x={kx}
+              y={badgeY + 1}
+              fill="#fbbf24"
+              fontSize={10}
+              fontWeight={800}
+              textAnchor="middle"
+              fontFamily="monospace"
+            >
+              {formatResistance(getPotWiperResistance(comp))}
+            </text>
+          </g>
+        )}
       </g>
     );
   } else if (comp.type === 'led') {

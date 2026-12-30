@@ -82,6 +82,16 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
     }
 
     if (
+      item.potPosition !== undefined &&
+      (typeof item.potPosition !== 'number' ||
+        !Number.isFinite(item.potPosition) ||
+        item.potPosition < 0 ||
+        item.potPosition > 1)
+    ) {
+      return { ok: false, error: `可變電阻「${id}」旋鈕位置必須介於 0 到 1` };
+    }
+
+    if (
       item.scopeChannels !== undefined &&
       (typeof item.scopeChannels !== 'number' ||
         !Number.isInteger(item.scopeChannels) ||
@@ -126,6 +136,9 @@ export function validateCircuitState(raw: unknown): CircuitValidationResult {
       ...(item.ledColor !== undefined ? { ledColor: item.ledColor as LedColorName } : {}),
       ...(item.pressed !== undefined ? { pressed: item.pressed } : {}),
       ...(item.label !== undefined ? { label: item.label } : {}),
+      ...(type === 'potentiometer' && item.potPosition !== undefined
+        ? { potPosition: item.potPosition as number }
+        : {}),
       ...(type === 'oscilloscope' && item.scopeChannels !== undefined
         ? { scopeChannels: item.scopeChannels as number }
         : {}),

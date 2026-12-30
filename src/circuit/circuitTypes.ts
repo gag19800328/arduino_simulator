@@ -7,6 +7,7 @@ export type CircuitComponentType =
   | 'arduino_nano'
   | 'breadboard'
   | 'resistor'
+  | 'potentiometer'
   | 'led'
   | 'button'
   | 'dc_motor'
@@ -42,7 +43,8 @@ export interface CircuitComponent {
   flipX?: boolean; // horizontal mirror in component local space
   flipY?: boolean; // vertical mirror in component local space
   // Component-specific properties
-  resistance?: number; // ohms for resistor (default 220)
+  resistance?: number; // ohms for resistor (default 220) / potentiometer total track resistance (default 10k)
+  potPosition?: number; // potentiometer wiper position 0..1 (0 = fully counter-clockwise, at pin 1)
   ledColor?: LedColorName; // for led (default 'red')
   pressed?: boolean; // for button (momentary) / joystick SW (interactive toggle)
   label?: string;
@@ -71,6 +73,37 @@ export function getScopeChannelCount(comp: Pick<CircuitComponent, 'scopeChannels
 
 export function scopeChannelPinId(index: number): string {
   return `CH${index + 1}`;
+}
+
+/** Potentiometer: total track resistance between pins 1 and 3, wiper on pin 2. */
+export const POT_PRESETS = [1000, 5000, 10000, 50000, 100000] as const;
+export const POT_DEFAULT_RESISTANCE = 10000;
+export const POT_DEFAULT_POSITION = 0.5;
+/** Wiper travel per mouse-wheel notch (fraction of the full 270° rotation). */
+export const POT_WHEEL_STEP = 0.02;
+/** Mechanical rotation range of the knob in degrees. */
+export const POT_ROTATION_DEG = 270;
+
+export function getPotTotalResistance(comp: Pick<CircuitComponent, 'resistance'>): number {
+  const r = comp.resistance;
+  return typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : POT_DEFAULT_RESISTANCE;
+}
+
+export function getPotPosition(comp: Pick<CircuitComponent, 'potPosition'>): number {
+  const p = comp.potPosition;
+  if (typeof p !== 'number' || !Number.isFinite(p)) return POT_DEFAULT_POSITION;
+  return Math.max(0, Math.min(1, p));
+}
+
+/** Resistance between the left pin (1) and the wiper (2); grows as the knob turns clockwise. */
+export function getPotWiperResistance(comp: Pick<CircuitComponent, 'resistance' | 'potPosition'>): number {
+  return getPotTotalResistance(comp) * getPotPosition(comp);
+}
+
+/** Moves the wiper; positive steps turn the knob clockwise. */
+export function stepPotPosition(position: number, steps: number): number {
+  const next = Math.max(0, Math.min(1, position + steps * POT_WHEEL_STEP));
+  return Math.round(next * 10000) / 10000;
 }
 
 export interface WireEndpoint {
@@ -467,6 +500,17 @@ export const COMPONENT_SPECS: Record<CircuitComponentType, ComponentSpec> = {
       { id: 't2', label: '電阻端點 2', x: 74, y: 14 },
     ],
   },
+  potentiometer: {
+    type: 'potentiometer',
+    name: '可變電阻',
+    width: 60,
+    height: 66,
+    pins: [
+      { id: '1', label: '左腳 (1)', x: 12, y: 60 },
+      { id: '2', label: '中間腳 / 滑動端 (2)', x: 30, y: 60 },
+      { id: '3', label: '右腳 (3)', x: 48, y: 60 },
+    ],
+  },
   led: {
     type: 'led',
     name: 'LED 燈',
@@ -743,7 +787,8 @@ export function getResistorBandColors(ohms: number): [string, string, string, st
 export function formatResistance(ohms: number): string {
   if (ohms >= 1000) {
     const k = ohms / 1000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1)} kΩ`;
+    const rounded = Math.round(k * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} kΩ`;
   }
-  return `${ohms} Ω`;
+  return `${Math.round(ohms)} Ω`;
 }

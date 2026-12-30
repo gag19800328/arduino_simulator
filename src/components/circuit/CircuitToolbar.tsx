@@ -3,11 +3,15 @@ import { Activity, Minus, Pause, Play, Plus, RotateCw, Square, StepForward, Tras
 import { CIRCUIT_PRESETS } from '../../circuit/circuitPresets';
 import {
   LED_COLOR_MAP,
+  POT_PRESETS,
   RESISTOR_PRESETS,
   SCOPE_MAX_CHANNELS,
   SCOPE_MIN_CHANNELS,
   WIRE_COLOR_PRESETS,
   formatResistance,
+  getPotPosition,
+  getPotTotalResistance,
+  getPotWiperResistance,
   getScopeChannelCount,
   type CircuitComponent,
   type CircuitWire,
@@ -211,6 +215,48 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
                 ))}
               </select>
             )}
+
+            {selectedComp?.type === 'potentiometer' && (() => {
+              const total = getPotTotalResistance(selectedComp);
+              const presets: number[] = POT_PRESETS.includes(total as (typeof POT_PRESETS)[number])
+                ? [...POT_PRESETS]
+                : [...POT_PRESETS, total].sort((a, b) => a - b);
+              return (
+                <>
+                  <select
+                    className="circuit-select small"
+                    value={total}
+                    aria-label="可變電阻總阻值"
+                    title="可變電阻總阻值（1–3 腳之間）"
+                    onChange={(e) => onChangeResistance(selectedComp.id, Number(e.target.value))}
+                  >
+                    {presets.map((r) => (
+                      <option key={r} value={r}>
+                        總阻值 {formatResistance(r)}
+                      </option>
+                    ))}
+                  </select>
+                  {onUpdateComponentProp && (
+                    <label
+                      className="circuit-sensor-slider"
+                      title="旋鈕位置；選取可變電阻後，滑鼠滾輪向上為順時針（Ctrl/⌘ + 滾輪仍為縮放）"
+                    >
+                      1–2 腳 <b className="circuit-pot-readout">{formatResistance(getPotWiperResistance(selectedComp))}</b>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1000}
+                        value={Math.round(getPotPosition(selectedComp) * 1000)}
+                        aria-label="可變電阻旋鈕位置"
+                        onChange={(e) =>
+                          onUpdateComponentProp(selectedComp.id, { potPosition: Number(e.target.value) / 1000 })
+                        }
+                      />
+                    </label>
+                  )}
+                </>
+              );
+            })()}
 
             {selectedComp?.type === 'ultrasonic_hcsr04' && onUpdateComponentProp && (
               <label className="circuit-sensor-slider" title="調整超音波測距數值">

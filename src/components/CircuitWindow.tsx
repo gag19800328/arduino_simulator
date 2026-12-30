@@ -12,6 +12,8 @@ import type { CircuitSolveResult } from '../circuit/circuitSolver';
 import {
   COMPONENT_SPECS,
   DEFAULT_CIRCUIT_VIEWPORT,
+  POT_DEFAULT_POSITION,
+  POT_DEFAULT_RESISTANCE,
   SCOPE_DEFAULT_CHANNELS,
   SCOPE_MAX_CHANNELS,
   SCOPE_MIN_CHANNELS,
@@ -21,9 +23,11 @@ import {
   generateButtonBounceSequence,
   getComponentSpec,
   getPinWorldPos,
+  getPotPosition,
   getScopeChannelCount,
   scopeChannelPinId,
   snapWirePoint,
+  stepPotPosition,
   zoomCircuitViewport,
   type CircuitComponent,
   type CircuitComponentType,
@@ -67,6 +71,7 @@ const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: st
   { type: 'arduino_nano', label: 'Arduino Nano', desc: '迷你開發板' },
   { type: 'breadboard', label: '麵包板', desc: '免焊測試板' },
   { type: 'resistor', label: '電阻', desc: '限流保護' },
+  { type: 'potentiometer', label: '可變電阻', desc: '3 腳 · 滾輪調整阻值' },
   { type: 'led', label: 'LED 燈', desc: '發光二極體' },
   { type: 'button', label: '按鈕開關', desc: '微動開關' },
   { type: 'oscilloscope', label: '示波器 (DSO)', desc: `多通道真實示波器（預設 ${SCOPE_DEFAULT_CHANNELS}CH）` },
@@ -116,6 +121,11 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
+  // Selected potentiometer id, read by the native wheel listener without re-binding it.
+  const selectedPotIdRef = useRef<string | null>(null);
+  const onChangeCircuitRef = useRef(onChangeCircuit);
+  onChangeCircuitRef.current = onChangeCircuit;
+  const wheelAccumRef = useRef(0);
   const suppressNextBgClickRef = useRef(false);
   const idCounterRef = useRef(1);
   const compDragRef = useRef<{
@@ -165,6 +175,31 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       const svg = svgRef.current;
       if (!svg) return;
       e.preventDefault();
+
+      // A selected potentiometer takes the wheel: up = clockwise. Ctrl/⌘ + wheel still zooms.
+      const potId = selectedPotIdRef.current;
+      if (potId && !e.ctrlKey && !e.metaKey) {
+        let steps = 0;
+        if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) {
+          wheelAccumRef.current = 0;
+          steps = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+        } else {
+          // Touchpads send many small pixel deltas: turn one step per 50px of scrolling.
+          wheelAccumRef.current -= e.deltaY;
+          steps = Math.trunc(wheelAccumRef.current / 50);
+          wheelAccumRef.current -= steps * 50;
+        }
+        if (steps !== 0) {
+          onChangeCircuitRef.current((prev) => ({
+            ...prev,
+            components: prev.components.map((c) =>
+              c.id === potId ? { ...c, potPosition: stepPotPosition(getPotPosition(c), steps) } : c,
+            ),
+          }));
+        }
+        return;
+      }
+
       const rect = svg.getBoundingClientRect();
       const localX = e.clientX - rect.left;
       const localY = e.clientY - rect.top;
@@ -303,6 +338,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     selection?.kind === 'component'
       ? circuit.components.find((c) => c.id === selection.id) ?? null
       : null;
+  selectedPotIdRef.current = selectedComp?.type === 'potentiometer' ? selectedComp.id : null;
   const selectedWire =
     selection?.kind === 'wire'
       ? circuit.wires.find((w) => w.id === selection.id) ?? null
@@ -319,6 +355,10 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       rotation: 0,
     };
     if (type === 'resistor') base.resistance = 220;
+    if (type === 'potentiometer') {
+      base.resistance = POT_DEFAULT_RESISTANCE;
+      base.potPosition = POT_DEFAULT_POSITION;
+    }
     if (type === 'led') base.ledColor = 'red';
     if (type === 'button') base.pressed = false;
     if (type === 'ultrasonic_hcsr04') base.distanceCm = 25;
