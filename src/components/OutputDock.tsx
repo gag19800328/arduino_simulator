@@ -445,7 +445,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
                 !serialAvailable
                   ? activeBackend === 'wasm'
                     ? '請使用 Chrome 或 Edge 瀏覽器以支援 Web Serial'
-                    : '需要單機版或支援 Web Serial 的瀏覽器才可使用序列埠'
+                    : '請使用 Chrome 或 Edge 瀏覽器以支援 Web Serial'
                   : activeBackend === 'wasm' && !selectedPort
                     ? `點擊後選擇 USB 序列埠並連接（${serial.baudRate} 鮑率）`
                     : !selectedPort

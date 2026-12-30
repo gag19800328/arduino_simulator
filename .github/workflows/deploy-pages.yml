@@ -1,0 +1,63 @@
+name: 部署線上版到 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      dist_in_sync: ${{ steps.dist.outputs.in_sync }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: 比對已提交的 dist/（單機版使用）與原始碼建置結果
+        id: dist
+        run: |
+          if [ -z "$(git status --porcelain -- dist)" ]; then
+            echo "in_sync=true" >> "$GITHUB_OUTPUT"
+          else
+            git status --short -- dist
+            echo "in_sync=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # 不阻擋線上版部署，但會標示失敗，提醒單機版的 dist/ 尚未更新。
+  standalone-in-sync:
+    needs: build
+    if: needs.build.outputs.dist_in_sync != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::單機版使用的 dist/ 與原始碼不一致，請執行 npm run build 並提交 dist/。"
+          exit 1

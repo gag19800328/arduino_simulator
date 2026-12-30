@@ -8,6 +8,9 @@ import {
 } from 'lucide-react';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 
+/** The same build serves both editions; only the standalone launcher and dev server run on loopback. */
+const IS_STANDALONE = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
+
 interface HeaderBarProps {
   projectName: string;
   onProjectNameChange: (name: string) => void;
@@ -138,9 +141,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           清空
         </button>
 
-        <div className="mode-badge" title="純前端 Web 架構：可單機離線執行，未來可直接部署線上版">
+        <div className="mode-badge" title={IS_STANDALONE ? '於本機執行，可離線使用' : '於瀏覽器執行，專案自動暫存在這台裝置的瀏覽器中'}>
           <span className="mode-dot" />
-          單機 / 網頁架構
+          {IS_STANDALONE ? '單機版' : '線上版'}
         </div>
       </div>
     </header>

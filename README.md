@@ -1,7 +1,9 @@
 # Scratch 3 → Arduino C/C++ 即時轉譯器
 
 以現代網頁技術（**React + TypeScript + Vite + Google Blockly Zelos**）打造的 **Scratch 3 即時轉譯 Arduino C/C++ 與硬體電路模擬器**。
-支援 **Windows 單機離線執行**，同時內建 **瀏覽器端 WebAssembly `avr-gcc` 編譯器與 Web Serial 燒錄／序列埠監控**，可直接部署為純前端**線上網頁版**！
+
+**線上版：<https://gag19800328.github.io/arduino_simulator/>** — 免安裝，用瀏覽器開啟即可撰寫積木、模擬電路；使用 Chrome 或 Edge 還能直接編譯並上傳到實體 Arduino。
+需要離線使用時，另有 **Windows 單機版**（見下方說明），兩個版本功能同步更新。
 
 ## 核心功能
 
@@ -54,9 +56,11 @@ npm.cmd test
 
 > **Windows + Node.js v22.12.0 提醒**：若專案位於含中文路徑的資料夾（如 `D:\程式教育\...`），Node.js `v22.12.0` 已知有 CJK 路徑載入錯誤，建議升級至 Node.js `v22.13+`（或最新 LTS）；直接雙擊 **`啟動單機版.bat`** 已內建自動相容處理，可直接離線開啟使用。
 
-## 線上版部署
+## 線上版與單機版維護
 
-本專案 100% 為純前端靜態 Web App（Vite 已設定 `base: './'`）：
-- 執行 `npm.cmd run build` 後，直接將 `dist/` 資料夾部署至 **GitHub Pages、Vercel、Cloudflare Pages 或 Netlify** 即可立刻成為線上版。
-- 線上版已內建 **WebAssembly `avr-gcc` 編譯**與 **Web Serial API 直接燒錄／序列埠監控**，無須後端伺服器即可完成積木撰寫、電路與示波器模擬、編譯與上傳至實體 Arduino。
+兩個版本使用同一份原始碼：
 
+- **線上版**：推送到 `main` 後，GitHub Actions（[`deploy-pages.yml`](.github/workflows/deploy-pages.yml)）會自動測試、建置並部署到 GitHub Pages。編譯使用內建的 WebAssembly `avr-gcc`，上傳與序列埠監控使用 Web Serial，不需後端伺服器。
+- **單機版**：使用已提交在專案中的 `dist/`。修改原始碼後請執行 `npm.cmd run build`，並將 `dist/` 一起提交；若忘記更新，GitHub Actions 會標示失敗提醒（線上版仍會照常部署）。
+
+專案與電路會自動暫存在瀏覽器中，線上版與單機版各自獨立；要在兩者之間搬移，請用「儲存」匯出 `.json` 再「開啟」。

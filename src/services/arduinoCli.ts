@@ -1,6 +1,6 @@
 /**
  * 前端呼叫本機 Arduino CLI 服務（/api/arduino/*）的用戶端。
- * 線上靜態部署（無後端）時，status() 會回傳 available=false，按鈕會提示改用單機版。
+ * 線上靜態部署（無後端）時，status() 會回傳 available=false，改用瀏覽器 WASM 編譯與 Web Serial。
  */
 
 export interface ArduinoBoardOption {
@@ -96,7 +96,7 @@ export async function getArduinoStatus(): Promise<ArduinoCliStatus> {
       cores: [],
       message:
         err instanceof Error && err.message.includes('沒有提供')
-          ? '目前為純網頁模式，驗證與上傳需使用「啟動單機版.bat」開啟。'
+          ? '線上版使用瀏覽器內建編譯器驗證，並透過 Web Serial 上傳（需 Chrome 或 Edge）。'
           : `無法連線到 Arduino CLI 服務：${err instanceof Error ? err.message : err}`,
     };
   }
