@@ -42,6 +42,41 @@ async function loadAddress(stream: SerialByteStream, byteAddr: number): Promise<
 }
 
 /**
+ * One GET_SYNC exchange. Always drains afterwards, even on success: a bootloader that was still
+ * starting up answers earlier syncs late, and those leftover replies would shift every later read.
+ */
+async function trySync(stream: SerialByteStream): Promise<boolean> {
+  let ok = false;
+  try {
+    await stream.write(new Uint8Array([STK_GET_SYNC, CRC_EOP]));
+    const resp = await stream.readExact(2, 250);
+    ok = resp[0] === STK_INSYNC && resp[1] === STK_OK;
+  } catch {
+    // no complete reply yet; the caller retries
+  }
+  await stream.drain(60);
+  return ok;
+}
+
+/** Reads the raw 5-byte signature reply, resynchronizing if stray bytes shifted it. */
+async function readSignature(stream: SerialByteStream, attempts = 4): Promise<Uint8Array> {
+  let detail = '';
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await stream.write(new Uint8Array([STK_READ_SIGN, CRC_EOP]));
+      const resp = await stream.readExact(5, 500);
+      if (resp[0] === STK_INSYNC && resp[4] === STK_OK) return resp;
+      detail = `收到 [${Array.from(resp, (b) => `0x${b.toString(16).padStart(2, '0')}`).join(', ')}]`;
+    } catch (err) {
+      detail = err instanceof Error ? err.message : String(err);
+    }
+    await stream.drain(60);
+    if (attempt < attempts) await trySync(stream);
+  }
+  throw new Error(`STK500v1 讀取晶片簽名失敗（${detail}）。請重新插拔 USB 後再試一次。`);
+}
+
+/**
  * Flash an AVR page-aligned image over STK500v1 (Arduino Uno, Nano, Nano Old Bootloader / 5016B).
  */
 export async function flashStk500v1(
@@ -52,19 +87,9 @@ export async function flashStk500v1(
   const { pageSize, expectedSignature, verify = true, maxSyncAttempts = 10, onLog, onProgress } = options;
 
   let synced = false;
-  for (let attempt = 1; attempt <= maxSyncAttempts; attempt += 1) {
+  for (let attempt = 1; attempt <= maxSyncAttempts && !synced; attempt += 1) {
     onProgress?.(5, `正在與 Bootloader 同步（${attempt}/${maxSyncAttempts}）…`);
-    try {
-      await stream.write(new Uint8Array([STK_GET_SYNC, CRC_EOP]));
-      const resp = await stream.readExact(2, 250);
-      if (resp[0] === STK_INSYNC && resp[1] === STK_OK) {
-        synced = true;
-        break;
-      }
-    } catch {
-      // retry after draining stray bytes
-    }
-    await stream.drain(40);
+    synced = await trySync(stream);
   }
 
   if (!synced) {
@@ -72,12 +97,7 @@ export async function flashStk500v1(
   }
   onLog?.('已與 STK500v1 Bootloader 同步。');
 
-  // Read device signature
-  await stream.write(new Uint8Array([STK_READ_SIGN, CRC_EOP]));
-  const sigResp = await stream.readExact(5, 1000);
-  if (sigResp[0] !== STK_INSYNC || sigResp[4] !== STK_OK) {
-    throw new Error('STK500v1 讀取晶片簽名失敗。');
-  }
+  const sigResp = await readSignature(stream);
   const actualSig: [number, number, number] = [sigResp[1], sigResp[2], sigResp[3]];
   if (
     actualSig[0] !== expectedSignature[0] ||

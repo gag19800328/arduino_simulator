@@ -35,17 +35,26 @@ class MockStk500v1Stream implements SerialByteStream {
   readonly signature: [number, number, number];
   private readonly noisySyncAttempts: number;
   private readonly corruptVerifyAddr: number | null;
+  /** Sync replies held back until a later sync, like a bootloader still starting up. */
+  private readonly lateSyncReplies: number;
+  private readonly lateReplies: number[] = [];
+  /** Times a leftover sync reply shows up only after READ_SIGN was sent. */
+  private staleBeforeSignature: number;
   leftProgMode = false;
 
   constructor(opts: {
     flashSize?: number;
     signature?: [number, number, number];
     noisySyncAttempts?: number;
+    lateSyncReplies?: number;
+    staleBeforeSignature?: number;
     corruptVerifyAddr?: number | null;
   } = {}) {
     this.flash = new Uint8Array(opts.flashSize ?? 1024).fill(0xff);
     this.signature = opts.signature ?? [0x1e, 0x95, 0x0f];
     this.noisySyncAttempts = opts.noisySyncAttempts ?? 0;
+    this.lateSyncReplies = opts.lateSyncReplies ?? 0;
+    this.staleBeforeSignature = opts.staleBeforeSignature ?? 0;
     this.corruptVerifyAddr = opts.corruptVerifyAddr ?? null;
   }
 
@@ -57,6 +66,11 @@ class MockStk500v1Stream implements SerialByteStream {
     const cmd = data[0];
     if (cmd === 0x30) {
       this.syncCount += 1;
+      if (this.syncCount <= this.lateSyncReplies) {
+        this.lateReplies.push(0x14, 0x10);
+        return;
+      }
+      this.push(...this.lateReplies.splice(0));
       if (this.syncCount <= this.noisySyncAttempts) {
         this.push(0xaa, 0xbb);
         return;
@@ -65,6 +79,10 @@ class MockStk500v1Stream implements SerialByteStream {
       return;
     }
     if (cmd === 0x75) {
+      if (this.staleBeforeSignature > 0) {
+        this.staleBeforeSignature -= 1;
+        this.push(0x14, 0x10);
+      }
       this.push(0x14, this.signature[0], this.signature[1], this.signature[2], 0x10);
       return;
     }
@@ -354,6 +372,24 @@ describe('flashStk500v1', () => {
 
     expect(stream.leftProgMode).toBe(true);
     expect(stream.flash.subarray(0, 256)).toEqual(image);
+  });
+
+  it.each([
+    ['replies to earlier syncs arrive late', { lateSyncReplies: 2 }],
+    ['a leftover sync reply arrives after the signature request', { staleBeforeSignature: 1 }],
+  ])('flashes correctly when %s', async (_name, opts) => {
+    const image = new Uint8Array(256).fill(0x5a);
+    const stream = new MockStk500v1Stream(opts);
+    await flashStk500v1(stream, image, { pageSize: 128, expectedSignature: [0x1e, 0x95, 0x0f] });
+    expect(stream.flash.subarray(0, 256)).toEqual(image);
+    expect(stream.leftProgMode).toBe(true);
+  });
+
+  it('gives up with the received bytes when the signature reply never lines up', async () => {
+    const stream = new MockStk500v1Stream({ staleBeforeSignature: 99 });
+    await expect(
+      flashStk500v1(stream, new Uint8Array(128), { pageSize: 128, expectedSignature: [0x1e, 0x95, 0x0f] }),
+    ).rejects.toThrow(/讀取晶片簽名失敗.*0x14, 0x10, 0x14/);
   });
 
   it('rejects mismatched signature and mismatched readback', async () => {
