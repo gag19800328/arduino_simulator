@@ -174,11 +174,13 @@ export const OutputDock: React.FC<OutputDockProps> = ({
       });
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handleMouseMove);
+    window.addEventListener('pointerup', handleMouseUp);
+    window.addEventListener('pointercancel', handleMouseUp);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handleMouseMove);
+      window.removeEventListener('pointerup', handleMouseUp);
+      window.removeEventListener('pointercancel', handleMouseUp);
     };
   }, [isResizing]);
 
@@ -257,7 +259,7 @@ export const OutputDock: React.FC<OutputDockProps> = ({
     >
       <div
         className={`dock-resizer ${isResizing ? 'dragging' : ''}`}
-        onMouseDown={startResize}
+        onPointerDown={startResize}
         role="separator"
         aria-orientation="horizontal"
         aria-label="上下拖曳調整輸出區高度"

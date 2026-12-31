@@ -5,6 +5,7 @@ import { CodePanel } from './components/CodePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HeaderBar } from './components/HeaderBar';
 import { Sb3ImportModal } from './components/Sb3ImportModal';
+import { OpenSharedDialog, ShareLinkDialog } from './components/ShareDialogs';
 import { CIRCUIT_PRESETS } from './circuit/circuitPresets';
 import type { CircuitState } from './circuit/circuitTypes';
 import { validateCircuitState } from './circuit/circuitValidator';
@@ -19,6 +20,7 @@ import { SAMPLE_PROJECTS } from './examples/sampleProjects';
 import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
 import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
+import { createShareLink, hasSharedProject, readShareHash } from './share/shareLink';
 import {
   createSenderId,
   createTabSyncChannel,
@@ -112,6 +114,21 @@ function triggerDownload(filename: string, content: string, mimeType: string): v
   URL.revokeObjectURL(url);
 }
 
+interface ProjectData {
+  projectName?: unknown;
+  workspace?: unknown;
+  circuit?: unknown;
+  blocks?: unknown;
+}
+
+function hasSavedWorkspace(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY_STATE) !== null;
+  } catch {
+    return false;
+  }
+}
+
 const EMPTY_RESULT: TranspileResult = {
   code: '// 正在初始化轉譯器...\n',
   blockLineMap: {},
@@ -191,6 +208,10 @@ export const App: React.FC = () => {
 
   const [extraNotes, setExtraNotes] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [projectKey, setProjectKey] = useState(0);
+  const [hadSavedWork] = useState(hasSavedWorkspace);
+  const [shareLink, setShareLink] = useState<string | null>(null);
+  const [pendingShared, setPendingShared] = useState<ProjectData | null>(null);
   const [pendingSb3, setPendingSb3] = useState<PendingSb3Import | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
   const [visitedTabs, setVisitedTabs] = useState<{ circuit: boolean; waveform: boolean }>({
@@ -348,11 +369,13 @@ export const App: React.FC = () => {
       setIsDraggingSplit(false);
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handleMouseMove);
+    window.addEventListener('pointerup', handleMouseUp);
+    window.addEventListener('pointercancel', handleMouseUp);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handleMouseMove);
+      window.removeEventListener('pointerup', handleMouseUp);
+      window.removeEventListener('pointercancel', handleMouseUp);
     };
   }, [isDraggingSplit]);
 
@@ -374,6 +397,7 @@ export const App: React.FC = () => {
   const handleSelectSample = (sampleId: string) => {
     const sample = SAMPLE_PROJECTS.find((s) => s.id === sampleId);
     if (!sample || !workspaceRef.current) return;
+    setProjectKey((n) => n + 1);
     workspaceRef.current.loadState(sample.state);
     setProjectName(sample.id.replace(/-/g, '_'));
     const presetId = SAMPLE_CIRCUIT_PRESET_MAP[sampleId];
@@ -437,36 +461,84 @@ export const App: React.FC = () => {
     }
   };
 
+  /** 載入專案檔或分享連結的內容；資料無效時丟出錯誤並保留目前的專案 */
+  const loadProject = (data: ProjectData, fallbackName: string) => {
+    const workspaceState = data.workspace ?? (data.blocks ? data : null);
+    if (!workspaceState || typeof workspaceState !== 'object') {
+      throw new Error('無效的專案 JSON 格式');
+    }
+
+    // 1. 先完整驗證電路資料（若專案有附帶），失敗時不動目前工作區與電路（BUG-05）
+    let validatedCircuit: CircuitState | null = null;
+    if (data.circuit !== undefined) {
+      const checked = validateCircuitState(data.circuit);
+      if (!checked.ok) {
+        throw new Error(checked.error);
+      }
+      validatedCircuit = checked.state;
+    }
+
+    // 2. 電路驗證通過後才安全載入積木工作區（內建暫存 Workspace 驗證與回復）
+    workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
+    if (validatedCircuit) {
+      handleChangeCircuit(validatedCircuit);
+      setProjectKey((n) => n + 1);
+    }
+    setProjectName(typeof data.projectName === 'string' && data.projectName ? data.projectName : fallbackName);
+  };
+
+  const openSharedProject = (data: ProjectData) => {
+    setPendingShared(null);
+    try {
+      loadProject(data, 'shared_project');
+      setExtraNotes(['已開啟分享連結中的專案']);
+      showToast('已開啟分享的專案');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '讀取分享連結失敗';
+      showToast(`開啟分享連結失敗（原專案已保留）：${message}`);
+    }
+  };
+  const openSharedProjectRef = useRef(openSharedProject);
+  openSharedProjectRef.current = openSharedProject;
+
+  // 從分享連結開啟；也處理在已開啟的分頁貼上連結的情況
+  useEffect(() => {
+    let first = true;
+    const check = async () => {
+      const isFirst = first;
+      first = false;
+      const { hash, pathname, search } = window.location;
+      if (!hasSharedProject(hash)) return;
+      // 移除連結內容，重新整理時才不會再次詢問
+      window.history.replaceState(null, '', pathname + search);
+      try {
+        const data = await readShareHash(hash);
+        // 第一次使用的瀏覽器沒有需要保留的專案，直接開啟
+        if (isFirst && !hadSavedWork) openSharedProjectRef.current(data);
+        else setPendingShared(data);
+      } catch (err) {
+        showToast(`開啟分享連結失敗：${err instanceof Error ? err.message : err}`);
+      }
+    };
+    void check();
+    const onHashChange = () => void check();
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [hadSavedWork, showToast]);
+
+  const handleShare = async () => {
+    try {
+      const workspace = workspaceRef.current?.saveState() ?? {};
+      setShareLink(await createShareLink({ projectName, workspace, circuit: circuitState }));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '產生分享連結失敗');
+    }
+  };
+
   const handleOpenProjectFile = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as {
-        projectName?: string;
-        workspace?: Record<string, unknown>;
-        circuit?: Partial<CircuitState>;
-        blocks?: unknown;
-      };
-      const workspaceState = parsed.workspace ?? (parsed.blocks ? parsed : null);
-      if (!workspaceState || typeof workspaceState !== 'object') {
-        throw new Error('無效的專案 JSON 格式');
-      }
-
-      // 1. 先完整驗證電路資料（若專案有附帶），失敗時不動目前工作區與電路（BUG-05）
-      let validatedCircuit: CircuitState | null = null;
-      if (parsed.circuit !== undefined) {
-        const checked = validateCircuitState(parsed.circuit);
-        if (!checked.ok) {
-          throw new Error(checked.error);
-        }
-        validatedCircuit = checked.state;
-      }
-
-      // 2. 電路驗證通過後才安全載入積木工作區（內建暫存 Workspace 驗證與回復）
-      workspaceRef.current?.loadState(workspaceState as Record<string, unknown>);
-      if (validatedCircuit) {
-        handleChangeCircuit(validatedCircuit);
-      }
-      setProjectName(parsed.projectName || file.name.replace(/\.json$/i, ''));
+      loadProject(JSON.parse(text) as ProjectData, file.name.replace(/\.json$/i, ''));
       setExtraNotes([`已開啟專案檔：${file.name}`]);
       showToast(`已開啟專案「${file.name}」`);
     } catch (err) {
@@ -542,6 +614,7 @@ export const App: React.FC = () => {
         onImportSb3File={handleImportSb3File}
         onOpenProjectFile={handleOpenProjectFile}
         onSaveProject={handleSaveProject}
+        onShareProject={() => void handleShare()}
         onClearWorkspace={handleClearWorkspace}
       />
 
@@ -647,7 +720,7 @@ export const App: React.FC = () => {
 
         <div
           className={`split-resizer ${isDraggingSplit ? 'dragging' : ''}`}
-          onMouseDown={() => setIsDraggingSplit(true)}
+          onPointerDown={() => setIsDraggingSplit(true)}
           role="separator"
           aria-orientation="vertical"
           aria-label="調整左右欄寬度"
@@ -680,6 +753,8 @@ export const App: React.FC = () => {
                 onChangeCircuit={handleChangeCircuit}
                 simulator={simulator}
                 solved={simulator.solvedCircuit}
+                usedPins={transpileResult.stats.usedPins}
+                projectKey={projectKey}
               />
             </Suspense>
           </ErrorBoundary>
@@ -715,6 +790,21 @@ export const App: React.FC = () => {
             applySb3TargetImport(pendingSb3.fileName, pendingSb3.project, targetIndex)
           }
           onCancel={() => setPendingSb3(null)}
+        />
+      )}
+
+      {shareLink && <ShareLinkDialog link={shareLink} onClose={() => setShareLink(null)} />}
+
+      {pendingShared && (
+        <OpenSharedDialog
+          sharedName={typeof pendingShared.projectName === 'string' ? pendingShared.projectName : '分享的專案'}
+          currentName={projectName}
+          onOpen={() => openSharedProject(pendingShared)}
+          onSaveAndOpen={() => {
+            handleSaveProject();
+            openSharedProject(pendingShared);
+          }}
+          onCancel={() => setPendingShared(null)}
         />
       )}
 

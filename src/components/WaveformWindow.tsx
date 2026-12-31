@@ -205,11 +205,13 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
       }
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handleMouseMove);
+    window.addEventListener('pointerup', handleMouseUp);
+    window.addEventListener('pointercancel', handleMouseUp);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handleMouseMove);
+      window.removeEventListener('pointerup', handleMouseUp);
+      window.removeEventListener('pointercancel', handleMouseUp);
     };
   }, [active, timePerDivMs]);
 
@@ -633,9 +635,9 @@ export const WaveformWindow: React.FC<WaveformWindowProps> = ({
           <canvas
             ref={canvasRef}
             className={`waveform-canvas ${isPanning ? 'panning' : ''}`}
-            onMouseDown={handleCanvasMouseDown}
-            onMouseMove={handleCanvasMouseMove}
-            onMouseLeave={() => setHoverX(null)}
+            onPointerDown={handleCanvasMouseDown}
+            onPointerMove={handleCanvasMouseMove}
+            onPointerLeave={() => setHoverX(null)}
             onDoubleClick={resetView}
           />
           {hover && hoveredSample && (

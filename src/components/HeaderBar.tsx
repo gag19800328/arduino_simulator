@@ -5,6 +5,7 @@ import {
   FolderOpen,
   RefreshCw,
   Save,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import { IS_STANDALONE } from '../edition';
@@ -41,6 +42,7 @@ interface HeaderBarProps {
   onImportSb3File: (file: File) => void;
   onOpenProjectFile: (file: File) => void;
   onSaveProject: () => void;
+  onShareProject: () => void;
   onClearWorkspace: () => void;
 }
 
@@ -51,6 +53,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onImportSb3File,
   onOpenProjectFile,
   onSaveProject,
+  onShareProject,
   onClearWorkspace,
 }) => {
   const sb3InputRef = useRef<HTMLInputElement | null>(null);
@@ -65,7 +68,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="brand-icon" aria-hidden="true">
             <Cpu size={19} />
           </div>
-          <span>Scratch 3 → Arduino C</span>
+          <span className="brand-name">Scratch 3 → Arduino C</span>
         </div>
 
         <input
@@ -120,7 +123,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="匯入標準 Scratch 3 (.sb3) 專案檔並轉譯為 Arduino C/C++"
         >
           <FileUp size={15} />
-          匯入 .sb3
+          <span className="header-btn-label">匯入 .sb3</span>
         </button>
 
         <input
@@ -143,7 +146,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="開啟本機專案檔 (.json)"
         >
           <FolderOpen size={15} />
-          開啟
+          <span className="header-btn-label">開啟</span>
         </button>
 
         <button
@@ -153,7 +156,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="儲存目前積木專案 (.json)"
         >
           <Save size={15} />
-          儲存
+          <span className="header-btn-label">儲存</span>
+        </button>
+
+        <button
+          type="button"
+          className="header-btn"
+          onClick={onShareProject}
+          title="產生分享連結，內含目前的積木與電路"
+        >
+          <Share2 size={15} />
+          <span className="header-btn-label">分享</span>
         </button>
 
         <button
@@ -163,7 +176,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="清空工作區積木"
         >
           <Trash2 size={15} />
-          清空
+          <span className="header-btn-label">清空</span>
         </button>
 
         {offline.updateAvailable && (

@@ -34,6 +34,8 @@ interface CircuitComponentSvgProps {
   simActive: boolean;
   pendingWireFrom: WireEndpoint | null;
   hoveredPin: HoveredPinInfo | null;
+  /** Pins currently touching a breadboard hole. */
+  pluggedPins?: ReadonlySet<string>;
   onSelectAndStartDrag: (e: React.MouseEvent, comp: CircuitComponent) => void;
   onPinClick: (e: React.MouseEvent, componentId: string, pinId: string) => void;
   onPinMouseDown: (e: React.MouseEvent, componentId: string, pinId: string) => void;
@@ -52,6 +54,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
   simActive,
   pendingWireFrom,
   hoveredPin,
+  pluggedPins,
   onSelectAndStartDrag,
   onPinClick,
   onPinMouseDown,
@@ -70,7 +73,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
       pendingWireFrom?.componentId === comp.id && pendingWireFrom.pinId === pin.id;
     const isHovered = hoveredPin?.componentId === comp.id && hoveredPin.pinId === pin.id;
     const r = isPending || isHovered ? 6 : 4.5;
-    const fill = isPending ? '#facc15' : '#f8fafc';
+    const isPlugged = pluggedPins?.has(pin.id) ?? false;
+    const fill = isPending ? '#facc15' : isPlugged ? '#4ade80' : '#f8fafc';
     const stroke = isPending ? '#ffffff' : isHovered ? '#38bdf8' : '#0f172a';
 
     return (
@@ -85,9 +89,9 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
         className="circuit-pin-dot"
         data-comp-id={comp.id}
         data-pin-id={pin.id}
-        onMouseDown={(e) => onPinMouseDown(e, comp.id, pin.id)}
+        onPointerDown={(e) => onPinMouseDown(e, comp.id, pin.id)}
         onClick={(e) => onPinClick(e, comp.id, pin.id)}
-        onMouseEnter={() =>
+        onPointerEnter={() =>
           onHoverPin({
             componentId: comp.id,
             pinId: pin.id,
@@ -95,7 +99,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
             breadboardGroup: pin.breadboardGroup,
           })
         }
-        onMouseLeave={() => onHoverPin(null)}
+        onPointerLeave={() => onHoverPin(null)}
       />
     );
   });
@@ -477,8 +481,8 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
           strokeWidth={2}
           style={{ cursor: 'pointer' }}
           data-button-cap={comp.id}
-          onMouseDown={(e) => onButtonPressStart(e, comp.id)}
-          onMouseUp={(e) => {
+          onPointerDown={(e) => onButtonPressStart(e, comp.id)}
+          onPointerUp={(e) => {
             e.stopPropagation();
             onButtonPressEnd();
           }}
@@ -657,7 +661,7 @@ export const CircuitComponentSvg: React.FC<CircuitComponentSvgProps> = ({
       transform={`translate(${comp.x}, ${comp.y}) rotate(${rot} ${cx} ${cy})${flipTransform}`}
       className="circuit-component-group"
       data-comp-id={comp.id}
-      onMouseDown={(e) => onSelectAndStartDrag(e, comp)}
+      onPointerDown={(e) => onSelectAndStartDrag(e, comp)}
       onClick={(e) => e.stopPropagation()}
     >
       {body}

@@ -123,7 +123,7 @@ export const BreadboardSvg: React.FC<BreadboardSvgProps> = ({
 
   return (
     <g
-      onMouseDown={(e) => {
+      onPointerDown={(e) => {
         const id = pinIdOf(e);
         if (id) onPinMouseDown(e, id);
       }}
@@ -131,11 +131,11 @@ export const BreadboardSvg: React.FC<BreadboardSvgProps> = ({
         const id = pinIdOf(e);
         if (id) onPinClick(e, id);
       }}
-      onMouseOver={(e) => {
+      onPointerOver={(e) => {
         const id = pinIdOf(e);
         onHoverPin((id && pinById.get(id)) || null);
       }}
-      onMouseLeave={() => onHoverPin(null)}
+      onPointerLeave={() => onHoverPin(null)}
     >
       <rect
         x={0}

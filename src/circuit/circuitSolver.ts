@@ -1,4 +1,5 @@
 import type { SimPinState } from '../simulator/arduinoSimulator';
+import { getPluggedContacts } from './breadboardPlug';
 import {
   getComponentSpec,
   getPotPosition,
@@ -239,6 +240,13 @@ export function buildCircuitTopology(circuit: CircuitState): CircuitTopology {
     const tk = nodeKey(wire.to.componentId, wire.to.pinId);
     if (!knownNodes.has(fk) || !knownNodes.has(tk)) continue;
     uf.union(fk, tk);
+  }
+
+  // Parts plugged into a breadboard touch the holes under their pins
+  for (const comp of circuit.components) {
+    for (const { pinId, hole } of getPluggedContacts(comp, circuit.components)) {
+      uf.union(nodeKey(comp.id, pinId), nodeKey(hole.componentId, hole.pinId));
+    }
   }
 
   const nodeToNet = new Map<string, string>();

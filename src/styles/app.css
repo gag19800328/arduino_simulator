@@ -2242,7 +2242,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: 100; /* above Blockly's toolbox (70) */
   padding: 20px;
 }
 
@@ -3262,4 +3262,239 @@ body,
   min-width: 52px;
   font-family: 'Cascadia Code', Consolas, monospace;
   color: #fbbf24;
+}
+
+/* =========================================================
+   Wiring check, sharing and touch operation
+   ========================================================= */
+.circuit-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wiring-check-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #1e293b;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wiring-check {
+  flex-shrink: 0;
+  max-height: 168px;
+  overflow-y: auto;
+  background: #0f1c30;
+  border-bottom: 1px solid #1e293b;
+  padding: 6px 12px 8px;
+  font-size: 12px;
+}
+
+.wiring-check-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #94a3b8;
+}
+
+.wiring-check-head strong {
+  color: #f8fafc;
+}
+
+.wiring-check-head button {
+  margin-left: auto;
+}
+
+.wiring-check ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.wiring-check-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #e2e8f0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wiring-check-item:disabled {
+  cursor: default;
+}
+
+.wiring-check-item:not(:disabled):hover {
+  background: #1e293b;
+}
+
+.wiring-check-item b {
+  flex-shrink: 0;
+  color: #7dd3fc;
+}
+
+.wiring-check-item.error b {
+  color: #fca5a5;
+}
+
+.wiring-check-item.warning b {
+  color: #fcd34d;
+}
+
+.wiring-check-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: #86efac;
+}
+
+.share-link-field {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.share-link-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.share-link-note.warn {
+  color: #b45309;
+}
+
+/* The page handles these drags itself instead of letting the browser scroll or zoom. */
+.circuit-canvas-wrap,
+.waveform-canvas,
+.dso-canvas,
+.dso-resizer,
+.dock-resizer,
+.split-resizer {
+  touch-action: none;
+}
+
+.circuit-canvas-wrap {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+
+button,
+select {
+  touch-action: manipulation;
+}
+
+.circuit-touch-actions {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1240px) {
+  .header-btn-label,
+  .brand-name {
+    display: none;
+  }
+  .header-btn {
+    padding: 8px 11px;
+  }
+  .project-name-input {
+    width: 150px;
+  }
+}
+
+.circuit-selection-host {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  max-width: calc(100% - 24px);
+}
+
+.circuit-selection-host .circuit-props-group {
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+}
+
+/* Touch screens: larger targets */
+@media (pointer: coarse) {
+  .header-btn,
+  .modal-btn,
+  .circuit-tool-btn,
+  .sim-c-btn,
+  .circuit-select,
+  .circuit-select.small,
+  .app-tab-btn {
+    min-height: 38px;
+  }
+  .circuit-tool-btn,
+  .dock-icon-btn {
+    min-width: 38px;
+    justify-content: center;
+  }
+  .dock-icon-btn {
+    min-height: 34px;
+  }
+  .circuit-zoom-controls {
+    padding: 4px 6px;
+  }
+  .wire-color-swatch {
+    width: 28px;
+    height: 28px;
+  }
+  .circuit-sensor-slider input[type='range'] {
+    width: 130px;
+    height: 32px;
+  }
+  .wiring-check-item {
+    padding: 9px 6px;
+  }
+  .split-resizer {
+    width: 14px;
+  }
+  .dock-resizer,
+  .dso-resizer {
+    height: 14px;
+  }
+  .circuit-wire-hit {
+    stroke-width: 22px;
+  }
+  .circuit-wire-end {
+    r: 10px;
+  }
+  .circuit-wire-waypoint {
+    r: 9px;
+  }
+  .circuit-wire-midpoint {
+    r: 7px;
+  }
 }

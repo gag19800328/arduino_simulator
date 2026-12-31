@@ -339,11 +339,13 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     const onUp = () => {
       dragTargetRef.current = null;
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, [active]);
 
@@ -493,7 +495,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
         key={key}
         className={`dso-section ${key === selectedChannel ? 'selected' : ''}`}
         style={{ borderLeftColor: ch.enabled ? color : '#334155' }}
-        onMouseDown={() => setSelectedChannelRaw(key)}
+        onPointerDown={() => setSelectedChannelRaw(key)}
         onFocus={() => setSelectedChannelRaw(key)}
       >
         <div className="dso-section-head">
@@ -736,8 +738,8 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
               <canvas
                 ref={canvasRef}
                 className="dso-canvas"
-                onMouseDown={handleCanvasMouseDown}
-                onMouseMove={handleCanvasMouseMove}
+                onPointerDown={handleCanvasMouseDown}
+                onPointerMove={handleCanvasMouseMove}
               />
             </div>
 

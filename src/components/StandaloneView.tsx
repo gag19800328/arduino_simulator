@@ -250,6 +250,7 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) 
               onChangeCircuit={handleChangeCircuit}
               simulator={circuitSim}
               solved={solved}
+              usedPins={usedPins}
             />
           </ErrorBoundary>
         ) : (

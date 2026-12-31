@@ -445,7 +445,7 @@ export const Board5016BComponentSvg: React.FC<Board5016BComponentSvgProps> = ({
             strokeWidth={2}
             style={{ cursor: 'pointer' }}
             data-joystick-cap={comp.id}
-            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => onToggleButton(e, comp.id)}
           />
           <text x={58} y={5} fill="#e2e8f0" fontSize={7.5} fontWeight={700} textAnchor="middle">

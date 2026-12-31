@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   CircuitBoard,
   ExternalLink,
   Minus,
   Plus,
   RotateCcw,
+  X,
 } from 'lucide-react';
+import { getPartsOnBoard, getPluggedContacts, settleOnBreadboard, unplug } from '../circuit/breadboardPlug';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import type { CircuitSolveResult } from '../circuit/circuitSolver';
 import {
@@ -43,6 +46,9 @@ import {
   type WireEndpoint,
   type WirePoint,
 } from '../circuit/circuitTypes';
+import { checkWiring } from '../circuit/wiringCheck';
+import type { PinUsage } from '../generator/arduinoGenerator';
+import { useCircuitHistory } from '../hooks/useCircuitHistory';
 import type { SimSnapshot } from '../simulator/simTypes';
 import { CircuitComponentSvg, type HoveredPinInfo } from './circuit/CircuitComponentSvg';
 import { CircuitToolbar } from './circuit/CircuitToolbar';
@@ -66,10 +72,20 @@ interface CircuitWindowProps {
   onChangeCircuit: React.Dispatch<React.SetStateAction<CircuitState>>;
   simulator: CircuitSimControls;
   solved: CircuitSolveResult;
+  /** Pins used by the program, for the wiring check. */
+  usedPins: PinUsage[];
+  /** Changes when another project is opened; undo does not reach back across it. */
+  projectKey?: number;
 }
 
 const CANVAS_W = 860;
 const CANVAS_H = 500;
+
+/** Finger taps are imprecise: pins this many screen pixels away count as touched. */
+const TOUCH_PIN_RADIUS = 14;
+const TOUCH_PIN_RADIUS_WIRING = 26;
+
+const COMPACT_TOOLBAR = '(max-width: 1500px), (pointer: coarse)';
 
 const PALETTE_ITEMS: Array<{ type: CircuitComponentType; label: string; desc: string }> = [
   { type: 'arduino_uno', label: 'Arduino Uno', desc: '標準開發板' },
@@ -109,7 +125,22 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   onChangeCircuit,
   simulator,
   solved,
+  usedPins,
+  projectKey = 0,
 }) => {
+  const history = useCircuitHistory(circuit, onChangeCircuit, projectKey);
+  const wiringIssues = useMemo(() => checkWiring(circuit, usedPins), [circuit, usedPins]);
+  const [checkOpen, setCheckOpen] = useState(false);
+  // A toolbar that wraps when a part is selected would move the canvas away from under the pointer,
+  // so on narrow or touch screens the part's settings float over the canvas instead.
+  const [selectionHost, setSelectionHost] = useState<HTMLDivElement | null>(null);
+  const [compactToolbar, setCompactToolbar] = useState(() => window.matchMedia(COMPACT_TOOLBAR).matches);
+  useEffect(() => {
+    const query = window.matchMedia(COMPACT_TOOLBAR);
+    const onChange = () => setCompactToolbar(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
   const [view, setView] = useState<CircuitViewport>(DEFAULT_CIRCUIT_VIEWPORT);
   const [isPanning, setIsPanning] = useState(false);
 
@@ -137,9 +168,17 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     compId: string;
     startClientX: number;
     startClientY: number;
-    origX: number;
-    origY: number;
+    started: boolean;
+    /** The dragged component first, then the parts plugged into it when it is a breadboard. */
+    items: CircuitComponent[];
   } | null>(null);
+  // Pointer that owns the current drag, and fingers on the canvas for two-finger zoom
+  const dragPointerRef = useRef<number | null>(null);
+  const pointerTypeRef = useRef('mouse');
+  const touchesRef = useRef(new Map<number, WirePoint>());
+  const tapStartRef = useRef<{ id: number; x: number; y: number; at: number } | null>(null);
+  const handledTapRef = useRef<{ x: number; y: number; at: number } | null>(null);
+  const pinchRef = useRef<{ dist: number; mid: WirePoint } | null>(null);
   const panDragRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -174,6 +213,105 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   circuitRef.current = circuit;
   // Set while the click that follows a wire-end drag is being dispatched
   const suppressDragClickRef = useRef(false);
+
+  const ignoreNextClick = () => {
+    suppressDragClickRef.current = true;
+    window.setTimeout(() => {
+      suppressDragClickRef.current = false;
+    }, 0);
+  };
+
+  const measureTouches = (): { dist: number; mid: WirePoint } | null => {
+    const [a, b] = [...touchesRef.current.values()];
+    if (!a || !b) return null;
+    return {
+      dist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    };
+  };
+
+  /** Gives up the current drag, e.g. when a second finger turns it into a zoom gesture. */
+  const abortDrags = () => {
+    const drag = compDragRef.current;
+    if (drag?.started) {
+      const originals = new Map(drag.items.map((c) => [c.id, c]));
+      onChangeCircuit((prev) => ({
+        ...prev,
+        components: prev.components.map((c) => {
+          const orig = originals.get(c.id);
+          if (!orig) return c;
+          const back = { ...unplug(c), x: orig.x, y: orig.y };
+          return orig.plugged ? { ...back, plugged: true } : back;
+        }),
+      }));
+    }
+    compDragRef.current = null;
+    waypointDragRef.current = null;
+    wireEndDragRef.current = null;
+    panDragRef.current = null;
+    setWireEndDrag(null);
+    setIsPanning(false);
+  };
+  const abortDragsRef = useRef(abortDrags);
+  abortDragsRef.current = abortDrags;
+
+  const handleCanvasPointerDownCapture = (e: React.PointerEvent) => {
+    pointerTypeRef.current = e.pointerType;
+    tapStartRef.current = null;
+    handledTapRef.current = null;
+    suppressNextBgClickRef.current = false;
+    // Buttons can be held with one finger while another works on the canvas.
+    if (e.target instanceof Element && e.target.closest('[data-button-cap]')) return;
+    if (e.pointerType === 'touch') {
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchesRef.current.size > 1) {
+        e.stopPropagation();
+        abortDrags();
+        dragPointerRef.current = null;
+        pinchRef.current = measureTouches();
+        return;
+      }
+      tapStartRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
+    }
+    dragPointerRef.current = e.pointerId;
+  };
+
+  /**
+   * Finger taps land beside the small pins, so pick the nearest one within reach. This runs when the
+   * finger lifts, because browsers may leave out the click of a tap that follows a drag.
+   */
+  const handleTouchTap = (e: PointerEvent) => {
+    if (!(e.target instanceof Element) || !svgRef.current?.contains(e.target)) return;
+    if (e.target.closest('[data-button-cap], [data-joystick-cap], .circuit-wire-waypoint, .circuit-wire-midpoint')) return;
+    const radius = pendingWireFrom
+      ? TOUCH_PIN_RADIUS_WIRING
+      : e.target.closest('.circuit-wire-group')
+        ? 10
+        : TOUCH_PIN_RADIUS;
+    const hit = findNearestPin(circuit.components, clientToSvg(e.clientX, e.clientY), radius / view.zoom);
+    if (!hit) return;
+    handlePinClick(e, hit.endpoint.componentId, hit.endpoint.pinId);
+    handledTapRef.current = { x: e.clientX, y: e.clientY, at: performance.now() };
+  };
+  const handleTouchTapRef = useRef(handleTouchTap);
+  handleTouchTapRef.current = handleTouchTap;
+
+  /** Drops the click belonging to a tap that was already handled above. */
+  const handleCanvasClickCapture = (e: React.MouseEvent) => {
+    const tap = handledTapRef.current;
+    handledTapRef.current = null;
+    if (!tap || performance.now() - tap.at > 500) return;
+    if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 20) e.stopPropagation();
+  };
+
+  const undoRedo = (direction: 'undo' | 'redo') => {
+    if (compDragRef.current?.started || waypointDragRef.current || wireEndDragRef.current?.started) return;
+    setPendingWireFrom(null);
+    setPendingWaypoints([]);
+    history[direction]();
+  };
+  const undoRedoRef = useRef(undoRedo);
+  undoRedoRef.current = undoRedo;
 
   const isCanvasBg = (target: EventTarget | null): boolean =>
     target === svgRef.current ||
@@ -241,7 +379,33 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 
   useEffect(() => {
     if (!active) return;
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: PointerEvent) => {
+      if (touchesRef.current.has(e.pointerId)) {
+        touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const pinch = pinchRef.current;
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (pinch && rect) {
+          const next = measureTouches();
+          if (!next) return;
+          pinchRef.current = next;
+          setView((prev) => {
+            const zoomed = zoomCircuitViewport(
+              prev,
+              pinch.mid.x - rect.left,
+              pinch.mid.y - rect.top,
+              next.dist / pinch.dist,
+            );
+            return {
+              ...zoomed,
+              panX: zoomed.panX + next.mid.x - pinch.mid.x,
+              panY: zoomed.panY + next.mid.y - pinch.mid.y,
+            };
+          });
+          return;
+        }
+      }
+      if (e.pointerId !== dragPointerRef.current) return;
+
       const pd = panDragRef.current;
       if (pd) {
         const dx = e.clientX - pd.startClientX;
@@ -301,28 +465,55 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         const z = viewRef.current.zoom;
         const dx = (e.clientX - cd.startClientX) / z;
         const dy = (e.clientY - cd.startClientY) / z;
+        if (!cd.started) {
+          if (Math.hypot(dx, dy) * z < (e.pointerType === 'mouse' ? 3 : 8)) return;
+          cd.started = true;
+        }
+        const [orig, ...carried] = cd.items;
         onChangeCircuit((prev) => ({
           ...prev,
           components: prev.components.map((c) => {
-            if (c.id !== cd.compId) return c;
-            const moved = {
-              ...c,
-              x: Math.max(-400, Math.min(1600, Math.round(cd.origX + dx))),
-              y: Math.max(-300, Math.min(1200, Math.round(cd.origY + dy))),
-            };
-            return { ...moved, ...snapToBreadboard(moved, prev.components) };
+            const x = Math.max(-400, Math.min(1600, Math.round(orig.x + dx)));
+            const y = Math.max(-300, Math.min(1200, Math.round(orig.y + dy)));
+            if (c.id === cd.compId) {
+              // Lifted out of the holes while it moves; plugged in again when it is let go.
+              const moved = unplug({ ...c, x, y });
+              return { ...moved, ...snapToBreadboard(moved, prev.components) };
+            }
+            const part = carried.find((p) => p.id === c.id);
+            return part ? { ...c, x: part.x + x - orig.x, y: part.y + y - orig.y } : c;
           }),
         }));
       }
     };
 
-    const locateWireEnd = (e: MouseEvent) => {
+    const locateWireEnd = (e: PointerEvent) => {
       const cursor = clientToSvg(e.clientX, e.clientY);
-      const hit = findNearestPin(circuitRef.current.components, cursor, 12 / viewRef.current.zoom);
+      const hit = findNearestPin(circuitRef.current.components, cursor, (e.pointerType === 'mouse' ? 12 : 22) / viewRef.current.zoom);
       return { pos: hit?.pos ?? cursor, target: hit?.endpoint ?? null };
     };
 
-    const onUp = (e: MouseEvent) => {
+    const onUp = (e: PointerEvent) => {
+      const tap = tapStartRef.current;
+      if (tap?.id === e.pointerId) {
+        tapStartRef.current = null;
+        const isTap =
+          e.type === 'pointerup' &&
+          performance.now() - tap.at < 600 &&
+          Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8;
+        if (isTap) handleTouchTapRef.current(e);
+      }
+      if (touchesRef.current.delete(e.pointerId) && pinchRef.current) {
+        if (touchesRef.current.size === 0) pinchRef.current = null;
+        else pinchRef.current = measureTouches() ?? pinchRef.current;
+        ignoreNextClick();
+      }
+      if (e.pointerId !== dragPointerRef.current) return;
+      dragPointerRef.current = null;
+      if (e.type === 'pointercancel') {
+        abortDragsRef.current();
+        return;
+      }
       const endDrag = wireEndDragRef.current;
       wireEndDragRef.current = null;
       if (endDrag?.started) {
@@ -334,10 +525,17 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
           }));
         }
         setWireEndDrag(null);
-        suppressDragClickRef.current = true;
-        window.setTimeout(() => {
-          suppressDragClickRef.current = false;
-        }, 0);
+        ignoreNextClick();
+      }
+      const compDrag = compDragRef.current;
+      if (compDrag?.started) {
+        onChangeCircuit((prev) => ({
+          ...prev,
+          components: prev.components.map((c) =>
+            c.id === compDrag.compId && c.type !== 'breadboard' ? settleOnBreadboard(c, prev.components) : c,
+          ),
+        }));
+        ignoreNextClick();
       }
       if (panDragRef.current?.moved) {
         suppressNextBgClickRef.current = true;
@@ -350,11 +548,13 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       waypointDragRef.current = null;
     };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
   }, [active, onChangeCircuit]);
 
@@ -362,6 +562,18 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y')) {
+        // Text fields keep their own undo; sliders and menus have none.
+        const isText =
+          target?.tagName === 'TEXTAREA' ||
+          (target instanceof HTMLInputElement && !['range', 'color', 'checkbox'].includes(target.type));
+        if (isText) return;
+        e.preventDefault();
+        e.stopImmediatePropagation(); // the hidden block editor listens for the same keys
+        undoRedoRef.current(key === 'y' || e.shiftKey ? 'redo' : 'undo');
+        return;
+      }
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
 
       if (e.key === 'Escape') {
@@ -378,6 +590,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
           return [];
         });
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.stopImmediatePropagation();
         if (!selection) return;
         e.preventDefault();
         if (selection.kind === 'wire') {
@@ -396,8 +609,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         setSelection(null);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [active, selection, pendingWireFrom, onChangeCircuit]);
 
   const selectedComp =
@@ -557,7 +770,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       components: prev.components.map((c) => {
         if (c.id !== selectedComp.id) return c;
         const turned = { ...c, rotation: (((c.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270 };
-        return { ...turned, ...snapToBreadboard(turned, prev.components) };
+        return settleOnBreadboard(turned, prev.components);
       }),
     }));
   };
@@ -572,7 +785,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
         const swapAxes = rot === 90 || rot === 270;
         const flipLocalX = axis === 'horizontal' ? !swapAxes : swapAxes;
         const flipped = flipLocalX ? { ...c, flipX: !c.flipX } : { ...c, flipY: !c.flipY };
-        return { ...flipped, ...snapToBreadboard(flipped, prev.components) };
+        return settleOnBreadboard(flipped, prev.components);
       }),
     }));
   };
@@ -638,10 +851,12 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       activeButtonIdRef.current = null;
       triggerButtonWithBounce(compId, false);
     };
-    window.addEventListener('mouseup', releaseIfHolding);
+    window.addEventListener('pointerup', releaseIfHolding);
+    window.addEventListener('pointercancel', releaseIfHolding);
     window.addEventListener('blur', releaseIfHolding);
     return () => {
-      window.removeEventListener('mouseup', releaseIfHolding);
+      window.removeEventListener('pointerup', releaseIfHolding);
+      window.removeEventListener('pointercancel', releaseIfHolding);
       window.removeEventListener('blur', releaseIfHolding);
       for (const timers of bounceTimersRef.current.values()) {
         for (const tid of timers) window.clearTimeout(tid);
@@ -677,10 +892,30 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       selectedWire && endAtPin(selectedWire)
         ? selectedWire
         : [...circuit.wires].reverse().find((w) => endAtPin(w) !== null);
-    if (wire) startWireEndDrag(e, wire.id, endAtPin(wire)!);
+    if (wire) {
+      startWireEndDrag(e, wire.id, endAtPin(wire)!);
+      return;
+    }
+    // Fingers cover many pins at once, so dragging from a pin still pans or moves the part.
+    if (pointerTypeRef.current !== 'touch') return;
+    const comp = circuit.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    if (comp.type === 'breadboard' && selectedComp?.id !== comp.id) startPan(e);
+    else handleSelectAndStartDrag(e, comp);
   };
 
-  const handlePinClick = (e: React.MouseEvent, componentId: string, pinId: string) => {
+  const startPan = (e: React.MouseEvent) => {
+    panDragRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origPanX: viewRef.current.panX,
+      origPanY: viewRef.current.panY,
+      moved: false,
+    };
+    setIsPanning(true);
+  };
+
+  const handlePinClick = (e: Pick<Event, 'stopPropagation'>, componentId: string, pinId: string) => {
     e.stopPropagation();
     if (suppressDragClickRef.current) return;
     if (!pendingWireFrom) {
@@ -723,14 +958,37 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   const handleSelectAndStartDrag = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
     setSelection({ kind: 'component', id: comp.id });
-    if (pendingWireFrom) return;
+    if (pendingWireFrom || e.button !== 0) return;
     compDragRef.current = {
       compId: comp.id,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origX: comp.x,
-      origY: comp.y,
+      started: false,
+      items: [comp, ...(comp.type === 'breadboard' ? getPartsOnBoard(comp.id, circuit.components) : [])],
     };
+  };
+
+  const pluggedByComp = useMemo(
+    () => new Map(circuit.components.map((c) => [c.id, getPluggedContacts(c, circuit.components)])),
+    [circuit.components],
+  );
+  const pluggedPinsByComp = useMemo(
+    () => new Map([...pluggedByComp].map(([id, contacts]) => [id, new Set(contacts.map((c) => c.pinId))])),
+    [pluggedByComp],
+  );
+
+  /** Selects the part an advice is about and brings it into view. */
+  const showComponent = (compId: string) => {
+    const comp = circuit.components.find((c) => c.id === compId);
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!comp || !rect) return;
+    setSelection({ kind: 'component', id: compId });
+    const spec = getComponentSpec(comp);
+    setView((prev) => ({
+      ...prev,
+      panX: rect.width / 2 - (comp.x + spec.width / 2) * prev.zoom,
+      panY: rect.height / 2 - (comp.y + spec.height / 2) * prev.zoom,
+    }));
   };
 
   const pendingFromPos = (() => {
@@ -756,6 +1014,14 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
       if (!pinWires.has(k2)) pinWires.set(k2, []);
       pinWires.get(k1)!.push(w.to);
       pinWires.get(k2)!.push(w.from);
+    }
+    for (const [compId, contacts] of pluggedByComp) {
+      for (const { pinId, hole } of contacts) {
+        const k1 = `${compId}:${pinId}`;
+        const k2 = `${hole.componentId}:${hole.pinId}`;
+        pinWires.set(k1, [...(pinWires.get(k1) ?? []), hole]);
+        pinWires.set(k2, [...(pinWires.get(k2) ?? []), { componentId: compId, pinId }]);
+      }
     }
 
     const resolvePinInfo = (
@@ -891,6 +1157,14 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
             scopeOpen={effectiveScopePanelOpen}
             hasScope={scopeProbes.length > 0}
             onToggleScope={handleToggleScope}
+            canUndo={history.canUndo}
+            canRedo={history.canRedo}
+            onUndo={() => undoRedo('undo')}
+            onRedo={() => undoRedo('redo')}
+            checkOpen={checkOpen}
+            checkCount={wiringIssues.filter((i) => i.severity !== 'info').length}
+            selectionHost={compactToolbar ? selectionHost : null}
+            onToggleCheck={() => setCheckOpen((open) => !open)}
             onLoadPreset={handleLoadPreset}
             onApplyWireColor={handleApplyWireColor}
             onRunSim={simulator.run}
@@ -940,6 +1214,40 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
             </div>
           )}
 
+          {checkOpen && (
+            <section className="wiring-check" aria-label="接線檢查結果">
+              <div className="wiring-check-head">
+                <strong>接線檢查</strong>
+                <span>依目前的電路與程式即時更新，點選項目可找到元件</span>
+                <button type="button" className="dock-icon-btn" onClick={() => setCheckOpen(false)} aria-label="關閉接線檢查">
+                  <X size={14} />
+                </button>
+              </div>
+              {wiringIssues.length === 0 ? (
+                <div className="wiring-check-ok">
+                  <CheckCircle2 size={14} />
+                  {solved.warnings.length > 0 ? '沒有其他問題，請先處理上方的警告' : '沒有發現接線問題'}
+                </div>
+              ) : (
+                <ul>
+                  {wiringIssues.map((issue) => (
+                    <li key={issue.message}>
+                      <button
+                        type="button"
+                        className={`wiring-check-item ${issue.severity}`}
+                        disabled={!issue.componentId}
+                        onClick={() => issue.componentId && showComponent(issue.componentId)}
+                      >
+                        <b>{{ error: '錯誤', warning: '注意', info: '提示' }[issue.severity]}</b>
+                        {issue.message}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           <div className="circuit-body">
             <aside className="circuit-palette" aria-label="元件庫">
               <div className="circuit-palette-title">元件庫（點擊新增）</div>
@@ -957,18 +1265,49 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
               <div className="circuit-palette-tip">
                 <strong>操作提示</strong>
                 <br />• 滾輪縮放、空白處左鍵拖曳平移
-                <br />• 拖曳元件自由擺放，移到麵包板上會自動對齊孔位
+                <br />• 拖曳元件到麵包板上放開即插上，接腳變綠色表示已導通
                 <br />• 點腳位接線，途中點空白處加折點
                 <br />• 按住接線端點拖到其他腳位即可改接
                 <br />• 點選接線後可拖曳中點／折點改走線
                 <br />• 雙擊折點刪除、雙擊接線新增折點
                 <br />• 按住按鈕圓帽即按下，放開即釋放（含機械彈跳）
                 <br />• 新增或雙擊示波器開啟真實示波器面板
+                <br />• Ctrl+Z 復原、Ctrl+Y 重做
+                <br />• 觸控：單指拖曳、雙指縮放、點腳位附近即可接線
               </div>
             </aside>
 
             <div className="circuit-workspace-col">
-            <div className="circuit-canvas-wrap" ref={canvasWrapRef}>
+            <div
+              className="circuit-canvas-wrap"
+              ref={canvasWrapRef}
+              onPointerDownCapture={handleCanvasPointerDownCapture}
+              onClickCapture={handleCanvasClickCapture}
+              onContextMenu={(e) => {
+                if (pointerTypeRef.current === 'touch') e.preventDefault(); // long press
+              }}
+            >
+              <div className="circuit-selection-host" ref={setSelectionHost} />
+              {pendingWireFrom && pointerTypeRef.current !== 'mouse' && (
+                <div className="circuit-touch-actions" role="group" aria-label="接線操作">
+                  <span>點選另一個腳位完成接線</span>
+                  {pendingWaypoints.length > 0 && (
+                    <button type="button" className="circuit-tool-btn" onClick={() => setPendingWaypoints((prev) => prev.slice(0, -1))}>
+                      退回折點
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="circuit-tool-btn"
+                    onClick={() => {
+                      setPendingWireFrom(null);
+                      setPendingWaypoints([]);
+                    }}
+                  >
+                    取消接線
+                  </button>
+                </div>
+              )}
               <div className="circuit-zoom-controls">
                 <button
                   type="button"
@@ -1015,25 +1354,17 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 className={`circuit-svg ${isPanning ? 'panning' : ''} ${pendingWireFrom ? 'wiring' : ''}`}
                 width="100%"
                 height="100%"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   if (e.button !== 0 || !isCanvasBg(e.target)) return;
-                  e.preventDefault();
-                  panDragRef.current = {
-                    startClientX: e.clientX,
-                    startClientY: e.clientY,
-                    origPanX: viewRef.current.panX,
-                    origPanY: viewRef.current.panY,
-                    moved: false,
-                  };
-                  setIsPanning(true);
+                  startPan(e);
                 }}
-                onMouseMove={(e) => {
+                onPointerMove={(e) => {
                   if (pendingWireFrom) {
                     setCursorSvg(clientToSvg(e.clientX, e.clientY));
                   }
                 }}
                 onContextMenu={(e) => {
-                  if (pendingWireFrom) {
+                  if (pendingWireFrom && pointerTypeRef.current === 'mouse') {
                     e.preventDefault();
                     setPendingWireFrom(null);
                     setPendingWaypoints([]);
@@ -1107,6 +1438,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                       }
                       pendingWireFrom={pendingWireFrom}
                       hoveredPin={hoveredPin}
+                      pluggedPins={pluggedPinsByComp.get(comp.id)}
                       onSelectAndStartDrag={handleSelectAndStartDrag}
                       onPinClick={handlePinClick}
                       onPinMouseDown={handlePinMouseDown}
@@ -1141,7 +1473,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                         data-wire-id={wire.id}
                         className="circuit-wire-group"
                         style={pendingWireFrom || dragging ? { pointerEvents: 'none' } : undefined}
-                        onMouseDown={(e) => {
+                        onPointerDown={(e) => {
                           e.stopPropagation();
                           if (pendingWireFrom) return;
                           setSelection({ kind: 'wire', id: wire.id });
@@ -1177,7 +1509,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           setSelection({ kind: 'wire', id: wire.id });
                         }}
                       >
-                        <path d={d} stroke="transparent" strokeWidth={12} fill="none" />
+                        <path d={d} className="circuit-wire-hit" stroke="transparent" strokeWidth={12} fill="none" />
                         {isSelected && (
                           <path
                             d={d}
@@ -1233,7 +1565,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                               strokeWidth={2}
                               className="circuit-wire-end"
                               data-wire-end={`${wire.id}:${end}`}
-                              onMouseDown={(e) => startWireEndDrag(e, wire.id, end)}
+                              onPointerDown={(e) => startWireEndDrag(e, wire.id, end)}
                               onClick={(e) => handlePinClick(e, wire[end].componentId, wire[end].pinId)}
                               onDoubleClick={(e) => e.stopPropagation()}
                             />
@@ -1256,7 +1588,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                                 strokeWidth={1.2}
                                 className="circuit-wire-midpoint"
                                 data-wire-insert={`${wire.id}:${segIdx}`}
-                                onMouseDown={(e) => {
+                                onPointerDown={(e) => {
                                   e.stopPropagation();
                                   if (e.button !== 0) return;
                                   e.preventDefault();
@@ -1295,7 +1627,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                               strokeWidth={2}
                               className="circuit-wire-waypoint"
                               data-wire-waypoint={`${wire.id}:${wpIdx}`}
-                              onMouseDown={(e) => {
+                              onPointerDown={(e) => {
                                 e.stopPropagation();
                                 if (e.button !== 0) return;
                                 e.preventDefault();

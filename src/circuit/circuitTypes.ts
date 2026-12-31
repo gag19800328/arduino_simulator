@@ -42,6 +42,7 @@ export interface CircuitComponent {
   rotation?: 0 | 90 | 180 | 270;
   flipX?: boolean; // horizontal mirror in component local space
   flipY?: boolean; // vertical mirror in component local space
+  plugged?: boolean; // pins pushed into the breadboard holes below them (see breadboardPlug.ts)
   // Component-specific properties
   resistance?: number; // ohms for resistor (default 220) / potentiometer total track resistance (default 10k)
   potPosition?: number; // potentiometer wiper position 0..1 (0 = fully counter-clockwise, at pin 1)
