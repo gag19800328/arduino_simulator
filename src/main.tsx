@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { getStandaloneViewFromLocation, getSyncIdFromLocation } from './sync/tabSync';
+import { startOfflineSupport } from './offline/offlineSupport';
 import './styles/app.css';
 
 // Each entry view is its own chunk: pop-out tabs never download Blockly, the editor never
@@ -11,6 +12,8 @@ const StandaloneView = React.lazy(() =>
 );
 
 const standaloneView = getStandaloneViewFromLocation();
+
+if (!standaloneView) void startOfflineSupport();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

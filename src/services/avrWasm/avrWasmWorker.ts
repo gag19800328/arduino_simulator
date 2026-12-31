@@ -95,7 +95,9 @@ async function fetchWithProgress(
   url: string,
   onProgress: (message: string) => void,
 ): Promise<Uint8Array> {
-  const res = await fetch(url);
+  const res = await fetch(url).catch(() => {
+    throw new Error('編譯器尚未下載完成，請連上網路後再試一次。');
+  });
   if (!res.ok) {
     throw new Error(`無法下載 WASM 工具鏈（HTTP ${res.status}）：${url}`);
   }

@@ -3,13 +3,36 @@ import {
   Cpu,
   FileUp,
   FolderOpen,
+  RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
+import { IS_STANDALONE } from '../edition';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
+import { applyUpdate, useOfflineStatus, type OfflineStatus } from '../offline/offlineSupport';
 
-/** The same build serves both editions; only the standalone launcher and dev server run on loopback. */
-const IS_STANDALONE = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
+function describeEdition({ phase, percent }: OfflineStatus): { label: string; title: string } {
+  if (IS_STANDALONE) return { label: '單機版', title: '於本機執行，可離線使用' };
+  const saved = '專案自動暫存在這台裝置的瀏覽器中';
+  switch (phase) {
+    case 'preparing':
+      return { label: '線上版 · 離線準備中', title: `正在儲存基本功能供離線使用；${saved}` };
+    case 'compiler':
+      return {
+        label: `線上版 · 編譯器下載中 ${percent}%`,
+        title: `積木與模擬已可離線使用；編譯器下載完成後，離線也能驗證與上傳。${saved}`,
+      };
+    case 'retry':
+      return {
+        label: '線上版 · 編譯器未下載',
+        title: `積木與模擬已可離線使用；連上網路後會自動重試下載編譯器。${saved}`,
+      };
+    case 'ready':
+      return { label: '線上版 · 可離線使用', title: `沒有網路也能開啟、模擬、驗證與上傳；${saved}` };
+    default:
+      return { label: '線上版', title: `於瀏覽器執行，${saved}` };
+  }
+}
 
 interface HeaderBarProps {
   projectName: string;
@@ -32,6 +55,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   const sb3InputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const offline = useOfflineStatus();
+  const edition = describeEdition(offline);
 
   return (
     <header className="header-bar">
@@ -141,9 +166,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           清空
         </button>
 
-        <div className="mode-badge" title={IS_STANDALONE ? '於本機執行，可離線使用' : '於瀏覽器執行，專案自動暫存在這台裝置的瀏覽器中'}>
+        {offline.updateAvailable && (
+          <button
+            type="button"
+            className="header-btn update-btn"
+            title="重新載入並換成新版本，目前的專案會保留"
+            onClick={() => void applyUpdate().catch(() => window.location.reload())}
+          >
+            <RefreshCw size={15} />
+            有新版本，按此更新
+          </button>
+        )}
+
+        <div className={`mode-badge ${offline.phase}`} title={edition.title}>
           <span className="mode-dot" />
-          {IS_STANDALONE ? '單機版' : '線上版'}
+          {edition.label}
         </div>
       </div>
     </header>

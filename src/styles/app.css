@@ -217,6 +217,23 @@ body,
   box-shadow: 0 0 6px #34d399;
 }
 
+.mode-badge.preparing .mode-dot,
+.mode-badge.compiler .mode-dot,
+.mode-badge.retry .mode-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 6px #fbbf24;
+}
+
+.header-btn.update-btn {
+  background: #facc15;
+  border-color: #eab308;
+  color: #1e293b;
+}
+
+.header-btn.update-btn:hover {
+  background: #fde047;
+}
+
 /* Main Split Area */
 .main-split {
   flex: 1;
@@ -2587,7 +2604,7 @@ body,
   .split-resizer {
     display: none;
   }
-  .mode-badge {
+  .mode-badge:not(.preparing):not(.compiler) {
     display: none;
   }
 }

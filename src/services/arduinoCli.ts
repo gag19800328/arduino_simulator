@@ -1,3 +1,5 @@
+import { IS_STANDALONE } from '../edition';
+
 /**
  * 前端呼叫本機 Arduino CLI 服務（/api/arduino/*）的用戶端。
  * 線上靜態部署（無後端）時，status() 會回傳 available=false，改用瀏覽器 WASM 編譯與 Web Serial。
@@ -72,6 +74,9 @@ export interface ArduinoJobResult {
   backend?: 'cli' | 'wasm';
 }
 
+const ONLINE_MESSAGE =
+  '線上版使用瀏覽器內建編譯器驗證，並透過 Web Serial 上傳（需 Chrome 或 Edge）。';
+
 const API_BASE = './api/arduino';
 
 async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
@@ -95,8 +100,8 @@ export async function getArduinoStatus(): Promise<ArduinoCliStatus> {
       available: false,
       cores: [],
       message:
-        err instanceof Error && err.message.includes('沒有提供')
-          ? '線上版使用瀏覽器內建編譯器驗證，並透過 Web Serial 上傳（需 Chrome 或 Edge）。'
+        !IS_STANDALONE || (err instanceof Error && err.message.includes('沒有提供'))
+          ? ONLINE_MESSAGE
           : `無法連線到 Arduino CLI 服務：${err instanceof Error ? err.message : err}`,
     };
   }

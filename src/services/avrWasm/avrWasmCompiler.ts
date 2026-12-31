@@ -1,8 +1,7 @@
 import type { ArduinoJobResult } from '../arduinoCli';
 import { BUNDLED_LIBRARY_FILES } from './bundledLibraries';
+import { WASM_TOOLCHAIN_ARCHIVE_REL, waitForToolchainDownload } from '../../offline/toolchainCache';
 import type { WasmCompileRequest, WasmWorkerResponse } from './avrWasmWorker';
-
-export const WASM_TOOLCHAIN_ARCHIVE_REL = './avr-wasm/avr-toolchain-wasm-1.1.0.tar.gz';
 
 interface PendingJob {
   resolve: (result: ArduinoJobResult) => void;
@@ -110,6 +109,10 @@ export function compileWithWasm(options: WasmCompileOptions): Promise<ArduinoJob
         backend: 'wasm',
       };
     }
+
+    await waitForToolchainDownload((percent) =>
+      options.onProgress?.(`正在下載 WebAssembly avr-gcc 工具鏈 ${percent}%…`),
+    );
 
     const activeWorker = ensureWorker();
     const id = nextRequestId;
