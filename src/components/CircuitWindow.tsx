@@ -130,7 +130,27 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
 }) => {
   const history = useCircuitHistory(circuit, onChangeCircuit, projectKey);
   const wiringIssues = useMemo(() => checkWiring(circuit, usedPins), [circuit, usedPins]);
+  const problemCount = wiringIssues.filter((i) => i.severity !== 'info').length;
   const [checkOpen, setCheckOpen] = useState(false);
+
+  // Checks the wiring by itself when the program starts while this view is on screen, or when the
+  // user comes to it during a run. Steps within a run do not reopen a list the user has closed.
+  const [pageVisible, setPageVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const onChange = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+  const { phase, stepCount } = simulator.snapshot;
+  const checking = active && pageVisible && phase !== 'idle';
+  const lastRunRef = useRef({ checking: false, phase, stepCount });
+  useEffect(() => {
+    const last = lastRunRef.current;
+    lastRunRef.current = { checking, phase, stepCount };
+    if (!checking) return;
+    const restarted = stepCount < last.stepCount || (phase === 'running' && last.phase !== 'running');
+    if ((!last.checking || restarted) && problemCount > 0) setCheckOpen(true);
+  }, [checking, phase, stepCount, problemCount]);
   // A toolbar that wraps when a part is selected would move the canvas away from under the pointer,
   // so on narrow or touch screens the part's settings float over the canvas instead.
   const [selectionHost, setSelectionHost] = useState<HTMLDivElement | null>(null);
@@ -1162,7 +1182,8 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
             onUndo={() => undoRedo('undo')}
             onRedo={() => undoRedo('redo')}
             checkOpen={checkOpen}
-            checkCount={wiringIssues.filter((i) => i.severity !== 'info').length}
+            checkCount={problemCount}
+            checkPassed={checking && problemCount === 0 && solved.warnings.length === 0}
             selectionHost={compactToolbar ? selectionHost : null}
             onToggleCheck={() => setCheckOpen((open) => !open)}
             onLoadPreset={handleLoadPreset}

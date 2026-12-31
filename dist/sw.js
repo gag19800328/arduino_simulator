@@ -5,7 +5,7 @@
  * Every release is stored in its own cache. A new release is downloaded in the background, but
  * pages keep opening the current one until the user presses the update button.
  */
-const VERSION = '8edd932b952a';
+const VERSION = '40c2eeefbc4c';
 /** [relative path, SHA-256 integrity] of every file except the compiler archive. */
 const FILES = [
   [
@@ -13,56 +13,56 @@ const FILES = [
     "sha256-R07yPoEXYbxj2v3jsMethV8b/SQtNpF2zMpynePYj3g="
   ],
   [
-    "assets/App-BgrPs5lD.js",
-    "sha256-KT9Nxsj2LUvl5J8bUrwAOLRr0jkt12D0uVxfpbZ59kw="
+    "assets/App-CqvC2ctG.js",
+    "sha256-24D8I7XfSseephy1De6ym1CAfhSZhOgn6JRxzrdEssE="
   ],
   [
-    "assets/CircuitWindow-kQxSa0Mv.js",
-    "sha256-dLT9QR0c3I79bCv9UJLxJHT2spS7l8zUHS/nFCGl/Fs="
+    "assets/CircuitWindow-BiJLDwLb.js",
+    "sha256-ml906QW8ZXOIHCXYM2pBUNAuKRs7ZA8ty7A2wuyU+XY="
   ],
   [
-    "assets/StandaloneView-CLxz9-Zg.js",
-    "sha256-IHFOa0wSIW0qAPbJxO2JyyaNbjbOXkZ8RLWjtV9ANBI="
+    "assets/StandaloneView-lRhbG_7Z.js",
+    "sha256-JUrQMNJ0fjrzS/dBAvl64K9tn4Xe8P5BkBbVWXmD3gQ="
   ],
   [
-    "assets/WaveformWindow-C8dL6ART.js",
-    "sha256-/aYWTVMOSVN8t6wv64RS+/FRpjwmp2d+2MxzBgarXcM="
+    "assets/WaveformWindow-D2wCoifN.js",
+    "sha256-QBFpu6SbEnSMTMtqRWB+fbkckpuoep4/0sKS8XUx9us="
   ],
   [
     "assets/avrWasmWorker-uR9sVsDB.js",
     "sha256-pUUI4vGY7Ie2hE+Il6yo7JN6e335R1BhQjOpvskny48="
   ],
   [
-    "assets/circuitSolver-hZlFsZBZ.js",
-    "sha256-f19jKGU5msTXUehQHtPlDoOSp84OUDO4JnsePz+V0J4="
+    "assets/circuitSolver-zcpdWgA1.js",
+    "sha256-Bo3bqEQRpkUOfK2TzNav0XMJpaR3Lc6VbHpoMRlvBwQ="
   ],
   [
-    "assets/index-C9ZdYCkI.css",
-    "sha256-lCL2XTJci5RRomH5JndTOOtoHJwTLaF+HbCaNZet7jc="
+    "assets/index-BBj2l_XI.css",
+    "sha256-UYLVgz3ylEoWg2fHs8h/Lo6OcXxqdstT8usYN9Ksouc="
   ],
   [
-    "assets/index-CbwOwJfo.js",
-    "sha256-zXvJiCHmm3uVGFo2SMdY6iUtz1vqtna7WemIYxfN5ts="
+    "assets/index-BuW4s0Ec.js",
+    "sha256-DoSaxSaB2TxrehPl5Vy5uqW3ME3dDXlONktHsW4vA1c="
   ],
   [
-    "assets/rotate-ccw-DjjSa4TU.js",
-    "sha256-BJpLpviuZF+v5E1CPyLk/wE2CQOiRyRzXAD0Ivp0Aso="
+    "assets/rotate-ccw-B1t0co60.js",
+    "sha256-SLKVGRD2U00Q8stxGXichxjJf6WlTFNvh43hBr+AFFI="
   ],
   [
-    "assets/sb3Importer-CtvAtxiL.js",
-    "sha256-b1uHIOo0tXMystopsxfZ926IumtT5xdVGpa96Jf6PNY="
+    "assets/sb3Importer-BGfoTG9F.js",
+    "sha256-ffTREwwnFoyaj/StBSYdPsH9akiuFUn3mfkOmR9q8Us="
   ],
   [
-    "assets/trash-2-D2_JbC8J.js",
-    "sha256-5zJsHym167TYRvaZ/0lEXVBV3nSvDL6R1CpY9bTQf/w="
+    "assets/trash-2-CgAJt-HK.js",
+    "sha256-7I7pK9f6ohGaaSxh0KfstwLkS2hbh7F3kxWBeGrtxiI="
   ],
   [
-    "assets/waveformUtils-BTHi2S4z.js",
-    "sha256-aWRwpiL/7TVoqGNCOtmBPuevcs5z4083tq1X8NNSy78="
+    "assets/waveformUtils-C1zAAes8.js",
+    "sha256-1TlxBKxH7To/aWxbSv3amaWxz5kvbqKh8n9DOMIiFRk="
   ],
   [
-    "assets/x-sYsMHKs2.js",
-    "sha256-RD3N43x8/xb/pG9CrSblzQJmSWlOqaGHPmaWf/2YSvU="
+    "assets/x-BwD4VbW5.js",
+    "sha256-wht/AsmCM7WdiTDFBLAzxh007lWFNBYM1XdDHKkwzl0="
   ],
   [
     "blockly-media/1x1.gif",
@@ -166,7 +166,7 @@ const FILES = [
   ],
   [
     "index.html",
-    "sha256-Qmqqe1nObnSD9MvvP/gmxHWtW41BJbjE4wNDh/CcqYQ="
+    "sha256-GOYa4vtb8Z8hXybAByPihOZ6MvLxUA4MGk6SuUTpmCo="
   ],
   [
     "manifest.webmanifest",

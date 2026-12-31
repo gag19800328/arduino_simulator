@@ -3283,6 +3283,10 @@ body,
   text-align: center;
 }
 
+.wiring-check-count.passed {
+  background: #22c55e;
+}
+
 .wiring-check {
   flex-shrink: 0;
   max-height: 168px;

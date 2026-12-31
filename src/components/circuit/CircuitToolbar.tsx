@@ -37,6 +37,8 @@ interface CircuitToolbarProps {
   onRedo: () => void;
   checkOpen: boolean;
   checkCount: number;
+  /** The automatic check during a run found nothing. */
+  checkPassed: boolean;
   onToggleCheck: () => void;
   /** Where settings of the selected part go when the toolbar has no room; null keeps them inline. */
   selectionHost: HTMLElement | null;
@@ -73,6 +75,7 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
   onRedo,
   checkOpen,
   checkCount,
+  checkPassed,
   onToggleCheck,
   selectionHost,
   onLoadPreset,
@@ -500,11 +503,16 @@ export const CircuitToolbar: React.FC<CircuitToolbarProps> = ({
         className={`circuit-tool-btn ${checkOpen ? 'active' : ''}`}
         onClick={onToggleCheck}
         aria-pressed={checkOpen}
-        title="檢查常見的接線錯誤：腳位沒接線、LED 接反、忘了接 GND…"
+        title="檢查常見的接線錯誤：腳位沒接線、LED 接反、忘了接 GND…（執行或單步時會自動檢查）"
       >
         <ClipboardCheck size={13} />
         接線檢查
         {checkCount > 0 && <span className="wiring-check-count">{checkCount}</span>}
+        {checkPassed && (
+          <span className="wiring-check-count passed" aria-label="沒有發現接線問題">
+            ✓
+          </span>
+        )}
       </button>
 
       {onToggleScope && (
