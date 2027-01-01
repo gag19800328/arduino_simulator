@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Cpu,
   FileUp,
@@ -9,6 +9,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { IS_STANDALONE } from '../edition';
+import { APP_VERSION, RELEASES } from '../version';
+import { Dialog } from './Dialog';
 import { SAMPLE_PROJECTS } from '../examples/sampleProjects';
 import { applyUpdate, useOfflineStatus, type OfflineStatus } from '../offline/offlineSupport';
 
@@ -57,6 +59,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onClearWorkspace,
 }) => {
   const sb3InputRef = useRef<HTMLInputElement | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const offline = useOfflineStatus();
   const edition = describeEdition(offline);
@@ -195,7 +198,46 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <span className="mode-dot" />
           {edition.label}
         </div>
+
+        <button
+          type="button"
+          className="version-btn"
+          onClick={() => setAboutOpen(true)}
+          title="版本資訊與更新內容"
+          aria-label={`版本 ${APP_VERSION}，查看更新內容`}
+        >
+          v{APP_VERSION}
+        </button>
       </div>
+
+      {aboutOpen && (
+        <Dialog
+          label="版本資訊"
+          title="版本資訊"
+          onClose={() => setAboutOpen(false)}
+          footer={
+            <button type="button" className="modal-btn primary" onClick={() => setAboutOpen(false)}>
+              關閉
+            </button>
+          }
+        >
+          <p className="modal-subtitle">
+            目前版本 <strong>v{APP_VERSION}</strong>（{edition.label}）。{edition.title}。
+          </p>
+          {RELEASES.map((release) => (
+            <section key={release.version} className="release-notes">
+              <h3>
+                v{release.version} <time dateTime={release.date}>{release.date}</time>
+              </h3>
+              <ul>
+                {release.changes.map((change) => (
+                  <li key={change}>{change}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </Dialog>
+      )}
     </header>
   );
 };

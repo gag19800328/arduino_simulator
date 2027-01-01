@@ -1,27 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FolderDown, Link2, X } from 'lucide-react';
+import { FolderDown, Link2 } from 'lucide-react';
+import { Dialog } from './Dialog';
 import { LONG_LINK_LENGTH } from '../share/shareLink';
-
-const Dialog: React.FC<{
-  title: React.ReactNode;
-  label: string;
-  onClose: () => void;
-  footer: React.ReactNode;
-  children: React.ReactNode;
-}> = ({ title, label, onClose, footer, children }) => (
-  <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={label}>
-    <div className="modal-card">
-      <div className="modal-header">
-        <h2>{title}</h2>
-        <button type="button" className="tool-icon-btn" onClick={onClose} aria-label="關閉">
-          <X size={18} />
-        </button>
-      </div>
-      <div className="modal-body">{children}</div>
-      <div className="modal-footer">{footer}</div>
-    </div>
-  </div>
-);
 
 export const ShareLinkDialog: React.FC<{ link: string; onClose: () => void }> = ({ link, onClose }) => {
   const [copied, setCopied] = useState(false);

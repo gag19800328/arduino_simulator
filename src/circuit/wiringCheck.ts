@@ -1,5 +1,6 @@
 /** Static wiring advice for students: finds common mistakes without running the simulation. */
 import type { PinUsage } from '../generator/arduinoGenerator';
+import { boardPinName } from '../utils/pinLinks';
 import { findHoleContacts, getPluggedContacts } from './breadboardPlug';
 import { buildCircuitTopology } from './circuitSolver';
 import { getComponentSpec, type CircuitComponent, type CircuitState } from './circuitTypes';
@@ -94,9 +95,8 @@ export function checkWiring(circuit: CircuitState, usedPins: PinUsage[]): Wiring
   }
   if (hasArduino) {
     for (const usage of usedPins) {
-      const digital = Number(usage.pin);
-      const pin = digital >= 14 && digital <= 19 ? `A${digital - 14}` : usage.pin;
-      if (['LED_BUILTIN', '13', '0', '1'].includes(pin)) continue; // on-board LED and USB serial
+      const pin = boardPinName(usage.pin);
+      if (['13', '0', '1'].includes(pin)) continue; // on-board LED and USB serial
       const refs = topo.arduinoPins.filter((r) => r.arduinoPin === pin);
       if (refs.length === 0) {
         issues.push({ severity: 'warning', message: `程式使用了 ${pinName(pin)}，但電路中的開發板沒有這個腳位` });

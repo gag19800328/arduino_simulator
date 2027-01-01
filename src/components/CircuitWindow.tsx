@@ -8,6 +8,8 @@ import {
   Plus,
   RotateCcw,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { getPartsOnBoard, getPluggedContacts, settleOnBreadboard, unplug } from '../circuit/breadboardPlug';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
@@ -46,6 +48,8 @@ import {
   type WireEndpoint,
   type WirePoint,
 } from '../circuit/circuitTypes';
+import { blocksOfPins, formatPins, type PinBlocks, type PinLink } from '../utils/pinLinks';
+import { buildCircuitTopology } from '../circuit/circuitSolver';
 import { checkWiring } from '../circuit/wiringCheck';
 import type { PinUsage } from '../generator/arduinoGenerator';
 import { useCircuitHistory } from '../hooks/useCircuitHistory';
@@ -76,6 +80,27 @@ interface CircuitWindowProps {
   usedPins: PinUsage[];
   /** Changes when another project is opened; undo does not reach back across it. */
   projectKey?: number;
+  pinBlocks: PinBlocks;
+  pinLink: PinLink | null;
+  /** Lights up the blocks using these board pins; an empty list ends it. */
+  onPickPins: (pins: string[]) => void;
+  /** Switches to the blocks; absent in a pop-out tab, where the main window shows them. */
+  onShowBlocks?: () => void;
+  /** Increases when the user asks to see the linked pins here. */
+  revealPins?: number;
+}
+
+const PALETTE_KEY = 'arduino_scratch_palette_open_v1';
+/** On phones the palette covers the canvas while open. Keep in step with app.css. */
+const PHONE = '(max-width: 700px)';
+
+function loadPaletteOpen(): boolean {
+  if (window.matchMedia(PHONE).matches) return false;
+  try {
+    return localStorage.getItem(PALETTE_KEY) !== '0';
+  } catch {
+    return true;
+  }
 }
 
 const CANVAS_W = 860;
@@ -127,7 +152,13 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
   solved,
   usedPins,
   projectKey = 0,
+  pinBlocks,
+  pinLink,
+  onPickPins,
+  onShowBlocks,
+  revealPins = 0,
 }) => {
+  const [paletteOpen, setPaletteOpen] = useState(loadPaletteOpen);
   const history = useCircuitHistory(circuit, onChangeCircuit, projectKey);
   const wiringIssues = useMemo(() => checkWiring(circuit, usedPins), [circuit, usedPins]);
   const problemCount = wiringIssues.filter((i) => i.severity !== 'info').length;
@@ -935,10 +966,56 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
     setIsPanning(true);
   };
 
+  /** Finds the board pins a clicked pin or hole is connected to and links them with the blocks. */
+  const pickNode = (componentId: string, pinId: string) => {
+    const topo = buildCircuitTopology(circuit);
+    const net = topo.nodeToNet.get(`${componentId}:${pinId}`);
+    const pins = topo.arduinoPins
+      .filter((ref) => ref.net === net && /^A?\d+$/.test(ref.arduinoPin))
+      .map((ref) => ref.arduinoPin);
+    if (pins.length > 0 || pinLink) onPickPins([...new Set(pins)]);
+  };
+
+  const togglePalette = () => {
+    const next = !paletteOpen;
+    setPaletteOpen(next);
+    if (window.matchMedia(PHONE).matches) return;
+    try {
+      localStorage.setItem(PALETTE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const linkedPins = circuit.components
+    .filter((c) => pinLink && (c.type === 'arduino_uno' || c.type === 'arduino_nano'))
+    .flatMap((c) =>
+      getComponentSpec(c)
+        .pins.filter((p) => p.arduinoPin && pinLink!.pins.includes(p.arduinoPin))
+        .map((p) => ({ key: `${c.id}:${p.id}`, pos: getPinWorldPos(c, p.id, p)! })),
+    );
+  const linkedBlockCount = pinLink ? blocksOfPins(pinBlocks, pinLink.pins).length : 0;
+  const linkedPinsRef = useRef(linkedPins);
+  linkedPinsRef.current = linkedPins;
+
+  // Coming here to see the linked pins: move the canvas only if they are out of sight.
+  useEffect(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const first = linkedPinsRef.current[0];
+    if (!active || revealPins === 0 || !rect || rect.width === 0 || !first) return;
+    setView((prev) => {
+      const x = first.pos.x * prev.zoom + prev.panX;
+      const y = first.pos.y * prev.zoom + prev.panY;
+      if (x > 20 && y > 60 && x < rect.width - 20 && y < rect.height - 20) return prev;
+      return { ...prev, panX: prev.panX + rect.width / 2 - x, panY: prev.panY + rect.height / 2 - y };
+    });
+  }, [active, revealPins]);
+
   const handlePinClick = (e: Pick<Event, 'stopPropagation'>, componentId: string, pinId: string) => {
     e.stopPropagation();
     if (suppressDragClickRef.current) return;
     if (!pendingWireFrom) {
+      pickNode(componentId, pinId);
       const startComp = circuit.components.find((c) => c.id === componentId);
       const pinPos = startComp ? getPinWorldPos(startComp, pinId) : null;
       setPendingWireFrom({ componentId, pinId });
@@ -1270,14 +1347,42 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
           )}
 
           <div className="circuit-body">
+            {!paletteOpen && (
+              <button
+                type="button"
+                className="circuit-palette-rail"
+                onClick={togglePalette}
+                aria-expanded={false}
+                title="展開元件庫"
+              >
+                <PanelLeftOpen size={16} />
+                <span>元件庫</span>
+              </button>
+            )}
+            {paletteOpen && (
             <aside className="circuit-palette" aria-label="元件庫">
-              <div className="circuit-palette-title">元件庫（點擊新增）</div>
+              <div className="circuit-palette-title">
+                元件庫（點擊新增）
+                <button
+                  type="button"
+                  className="circuit-palette-toggle"
+                  onClick={togglePalette}
+                  aria-expanded
+                  title="收合元件庫"
+                  aria-label="收合元件庫"
+                >
+                  <PanelLeftClose size={15} />
+                </button>
+              </div>
               {PALETTE_ITEMS.map((item) => (
                 <button
                   key={item.type}
                   type="button"
                   className="circuit-palette-item"
-                  onClick={() => addComponent(item.type)}
+                  onClick={() => {
+                    addComponent(item.type);
+                    if (window.matchMedia(PHONE).matches) setPaletteOpen(false);
+                  }}
                 >
                   <span className="palette-item-name">{item.label}</span>
                   <span className="palette-item-desc">{item.desc}</span>
@@ -1293,10 +1398,12 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                 <br />• 雙擊折點刪除、雙擊接線新增折點
                 <br />• 按住按鈕圓帽即按下，放開即釋放（含機械彈跳）
                 <br />• 新增或雙擊示波器開啟真實示波器面板
+                <br />• 點開發板腳位或接線，可查看哪些積木使用它
                 <br />• Ctrl+Z 復原、Ctrl+Y 重做
                 <br />• 觸控：單指拖曳、雙指縮放、點腳位附近即可接線
               </div>
             </aside>
+            )}
 
             <div className="circuit-workspace-col">
             <div
@@ -1326,6 +1433,35 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     }}
                   >
                     取消接線
+                  </button>
+                </div>
+              )}
+              {pinLink && (
+                <div className="pin-link-chip" role="status">
+                  <span>
+                    {pinLink.source === 'block' ? '選取的積木使用 ' : ''}
+                    <b>{formatPins(pinLink.pins)}</b>
+                    {pinLink.source === 'pin' &&
+                      (linkedBlockCount > 0
+                        ? onShowBlocks
+                          ? ` 有 ${linkedBlockCount} 個積木使用`
+                          : ` 有 ${linkedBlockCount} 個積木使用，已在主視窗標示`
+                        : ' 沒有積木使用')}
+                  </span>
+                  {onShowBlocks && linkedBlockCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingWireFrom(null);
+                        setPendingWaypoints([]);
+                        onShowBlocks();
+                      }}
+                    >
+                      看積木
+                    </button>
+                  )}
+                  <button type="button" className="pin-link-close" onClick={() => onPickPins([])} aria-label="取消對照">
+                    <X size={13} />
                   </button>
                 </div>
               )}
@@ -1409,6 +1545,7 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                     return;
                   }
                   setSelection(null);
+                  if (pinLink?.source === 'pin') onPickPins([]);
                 }}
               >
                 <defs>
@@ -1510,6 +1647,10 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                           e.stopPropagation();
                           if (!pendingWireFrom && !suppressDragClickRef.current) {
                             setSelection({ kind: 'wire', id: wire.id });
+                            // Pins lie under the wires, so a click right on a pin means that pin.
+                            const at = clientToSvg(e.clientX, e.clientY);
+                            const node = findNearestPin(circuit.components, at, 6)?.endpoint ?? wire.from;
+                            pickNode(node.componentId, node.pinId);
                           }
                         }}
                         onDoubleClick={(e) => {
@@ -1712,6 +1853,9 @@ export const CircuitWindow: React.FC<CircuitWindowProps> = ({
                         </g>
                       );
                     })()}
+                  {linkedPins.map(({ key, pos }) => (
+                    <circle key={key} className="pin-link-ring" data-linked-pin={key} cx={pos.x} cy={pos.y} r={9} />
+                  ))}
                 </g>
               </svg>
             </div>

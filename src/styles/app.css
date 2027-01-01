@@ -234,6 +234,41 @@ body,
   background: #fde047;
 }
 
+.version-btn {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #dbeafe;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.version-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.release-notes h3 {
+  margin: 14px 0 4px;
+  font-size: 14px;
+}
+
+.release-notes time {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.release-notes ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 /* Main Split Area */
 .main-split {
   flex: 1;
@@ -3500,5 +3535,249 @@ select {
   }
   .circuit-wire-midpoint {
     r: 7px;
+  }
+}
+
+/* =========================================================
+   Block ↔ pin links
+   ========================================================= */
+.pin-linked-block > .blocklyPath {
+  stroke: #06b6d4 !important;
+  stroke-width: 4.5px !important;
+  filter: drop-shadow(0 0 7px rgba(6, 182, 212, 0.95));
+}
+
+.pin-link-ring {
+  fill: rgba(34, 211, 238, 0.25);
+  stroke: #22d3ee;
+  stroke-width: 2.5;
+  pointer-events: none;
+  animation: pin-link-pulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes pin-link-pulse {
+  to {
+    stroke-width: 5;
+    stroke-opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-link-ring {
+    animation: none;
+  }
+}
+
+.pin-link-chip {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 210px);
+  padding: 5px 6px 5px 12px;
+  border: 1px solid #0891b2;
+  border-radius: 10px;
+  background: rgba(8, 31, 46, 0.95);
+  color: #e0f2fe;
+  font-size: 12px;
+}
+
+.pin-link-chip.in-editor {
+  left: 180px;
+  top: auto;
+  bottom: 26px;
+  z-index: 11;
+  max-width: calc(100% - 270px);
+}
+
+.pin-link-chip button {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 7px;
+  background: #0891b2;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pin-link-chip .pin-link-close {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  background: transparent;
+  color: #94a3b8;
+}
+
+/* =========================================================
+   Narrow screens
+   ========================================================= */
+.blockly-mount {
+  width: 100%;
+  height: 100%;
+}
+
+.circuit-palette-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+.circuit-palette-toggle {
+  display: inline-flex;
+  margin: -4px -6px -4px 0;
+  padding: 5px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.circuit-palette-toggle:hover,
+.circuit-palette-rail:hover {
+  color: #34d399;
+}
+
+.circuit-palette-rail {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 36px;
+  padding: 12px 0;
+  border: none;
+  border-right: 1px solid #1e293b;
+  background: #0c1526;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.circuit-palette-rail span {
+  width: 1em;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+/* A narrow block area gives the tools a row of their own instead of covering the blocks. */
+.workspace-pane {
+  container: workspace / inline-size;
+}
+
+@container workspace (max-width: 900px) {
+  .blockly-host {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .workspace-top-bar {
+    position: static;
+    flex-shrink: 0;
+    gap: 4px 8px;
+    padding: 5px 8px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #ffffff;
+    pointer-events: auto;
+  }
+  .workspace-sim-tools,
+  .workspace-floating-tools {
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  /* The tab bar shows the same state; here it would make the row wrap and the blocks jump. */
+  .workspace-sim-tools .sim-state-badge {
+    display: none;
+  }
+  .blockly-mount {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .header-bar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .brand,
+  .app-tab-popout-btn,
+  .app-tab-bar > .sim-state-badge {
+    display: none;
+  }
+  .header-left,
+  .header-actions {
+    width: 100%;
+  }
+  .header-left .project-name-input,
+  .header-actions .example-select {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .app-tab-bar {
+    padding: 0 6px;
+  }
+  .app-tab-btn {
+    padding: 0 9px;
+  }
+  .workspace-pane {
+    height: 56%;
+  }
+  .code-pane {
+    height: 44%;
+  }
+  .blocklyToolboxDiv {
+    min-width: 0;
+    padding: 4px 2px !important;
+  }
+  .blocklyTreeRow {
+    padding-right: 4px !important;
+  }
+  .blocklyToolboxContents .blocklyToolboxContents {
+    padding-left: 6px !important;
+  }
+  .blocklyTreeLabel {
+    font-size: 12px !important;
+  }
+  .workspace-sim-tools .sim-pill-btn {
+    padding: 6px 9px;
+  }
+  .circuit-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .circuit-toolbar > * {
+    flex-shrink: 0;
+  }
+  .circuit-body {
+    position: relative;
+  }
+  .circuit-palette {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 8;
+    box-shadow: 8px 0 24px rgba(2, 6, 23, 0.6);
+  }
+  .pin-link-chip {
+    top: 64px;
+    max-width: calc(100% - 24px);
+  }
+  .pin-link-chip.in-editor {
+    left: 8px;
+    bottom: 8px;
+    max-width: calc(100% - 16px);
   }
 }

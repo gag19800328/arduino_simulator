@@ -12,6 +12,8 @@ import {
   type TranspileDiagnostic,
 } from './scopeAnalyzer';
 
+import { boardPinName, type PinBlocks } from '../utils/pinLinks';
+
 export type { DiagnosticSeverity, TranspileDiagnostic };
 
 export interface PinUsage {
@@ -36,6 +38,7 @@ export interface TranspileResult {
   variables: DeclaredVariableInfo[];
   diagnostics: TranspileDiagnostic[];
   errorBlockIds: string[];
+  pinBlocks: PinBlocks;
   stats: {
     blockCount: number;
     variableCount: number;
@@ -54,6 +57,7 @@ interface GeneratorContext {
   workspace: Blockly.Workspace;
   includes: Set<string>;
   pinModes: Map<string, PinUsage>;
+  pinBlocks: PinBlocks;
   servoPins: Set<string>;
   usesSerial: boolean;
   explicitSerialBegin: boolean;
@@ -87,13 +91,22 @@ function getLoopIndexName(depth: number): string {
   return `idx${depth}`;
 }
 
+/** Remembers which block uses a pin, so the editor and the circuit can point at each other. */
+function linkPin(ctx: GeneratorContext, block: Blockly.Block, pin: string): void {
+  const key = boardPinName(pin);
+  const ids = (ctx.pinBlocks[key] ??= []);
+  if (!ids.includes(block.id)) ids.push(block.id);
+}
+
 function registerPinMode(
   ctx: GeneratorContext,
+  block: Blockly.Block,
   pin: string,
   mode: PinUsage['mode'],
   explicit: boolean,
   managedByBoard5016B = false,
 ): void {
+  linkPin(ctx, block, pin);
   const existing = ctx.pinModes.get(pin);
   if (!existing) {
     ctx.pinModes.set(pin, {
@@ -125,10 +138,11 @@ function registerPinMode(
 
 function register5016Pin(
   ctx: GeneratorContext,
+  block: Blockly.Block,
   pin: string,
   mode: PinUsage['mode'],
 ): void {
-  registerPinMode(ctx, pin, mode, true, true);
+  registerPinMode(ctx, block, pin, mode, true, true);
 }
 
 function inferExprType(block: Blockly.Block | null, ctx: GeneratorContext): VarCType {
@@ -309,20 +323,20 @@ function generateValue(
 
     case 'arduino_digital_read': {
       const pin = String(block.getFieldValue('PIN') ?? '2');
-      registerPinMode(ctx, pin, 'INPUT', false);
+      registerPinMode(ctx, block, pin, 'INPUT', false);
       return `digitalRead(${pin})`;
     }
 
     case 'arduino_digital_is_high': {
       const pin = String(block.getFieldValue('PIN') ?? '2');
       const state = String(block.getFieldValue('STATE') ?? 'HIGH');
-      registerPinMode(ctx, pin, 'INPUT', false);
+      registerPinMode(ctx, block, pin, 'INPUT', false);
       return `(digitalRead(${pin}) == ${state})`;
     }
 
     case 'arduino_analog_read': {
       const pin = String(block.getFieldValue('PIN') ?? 'A0');
-      registerPinMode(ctx, pin, 'ANALOG_IN', false);
+      registerPinMode(ctx, block, pin, 'ANALOG_IN', false);
       return `analogRead(${pin})`;
     }
 
@@ -332,28 +346,28 @@ function generateValue(
     // 5016B 教具板感測器取值積木
     case 'b5016_ultrasonic': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, 'A2', 'OUTPUT');
-      register5016Pin(ctx, 'A3', 'INPUT');
+      register5016Pin(ctx, block, 'A2', 'OUTPUT');
+      register5016Pin(ctx, block, 'A3', 'INPUT');
       return 'board5016B.readUltrasonicCm()';
     }
 
     case 'b5016_dht_read': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '5', 'INPUT');
+      register5016Pin(ctx, block, '5', 'INPUT');
       const metric = String(block.getFieldValue('METRIC') ?? 'TEMP');
       return metric === 'HUMI' ? 'board5016B.readHumidity()' : 'board5016B.readTemperatureC()';
     }
 
     case 'b5016_light_lux': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, 'A4', 'I2C');
-      register5016Pin(ctx, 'A5', 'I2C');
+      register5016Pin(ctx, block, 'A4', 'I2C');
+      register5016Pin(ctx, block, 'A5', 'I2C');
       return 'board5016B.readLightLux()';
     }
 
     case 'b5016_hall_read': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, 'A6', 'ANALOG_IN');
+      register5016Pin(ctx, block, 'A6', 'ANALOG_IN');
       return 'board5016B.readHall()';
     }
 
@@ -361,16 +375,16 @@ function generateValue(
       ctx.usesBoard5016B = true;
       const axis = String(block.getFieldValue('AXIS') ?? 'X');
       if (axis === 'Y') {
-        register5016Pin(ctx, 'A1', 'ANALOG_IN');
+        register5016Pin(ctx, block, 'A1', 'ANALOG_IN');
         return 'board5016B.readJoystickY()';
       }
-      register5016Pin(ctx, 'A0', 'ANALOG_IN');
+      register5016Pin(ctx, block, 'A0', 'ANALOG_IN');
       return 'board5016B.readJoystickX()';
     }
 
     case 'b5016_joystick_pressed': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '7', 'INPUT_PULLUP');
+      register5016Pin(ctx, block, '7', 'INPUT_PULLUP');
       return 'board5016B.isJoystickPressed()';
     }
 
@@ -378,8 +392,8 @@ function generateValue(
       const trig = String(block.getFieldValue('TRIG') ?? '9');
       const echo = String(block.getFieldValue('ECHO') ?? '10');
       ctx.usesUltrasonic = true;
-      registerPinMode(ctx, trig, 'OUTPUT', false);
-      registerPinMode(ctx, echo, 'INPUT', false);
+      registerPinMode(ctx, block, trig, 'OUTPUT', false);
+      registerPinMode(ctx, block, echo, 'INPUT', false);
       return `readUltrasonicCm(${trig}, ${echo})`;
     }
 
@@ -570,7 +584,7 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'arduino_builtin_led': {
       const state = String(block.getFieldValue('STATE') ?? 'HIGH');
-      registerPinMode(ctx, 'LED_BUILTIN', 'OUTPUT', false);
+      registerPinMode(ctx, block, 'LED_BUILTIN', 'OUTPUT', false);
       return `digitalWrite(LED_BUILTIN, ${state});`;
     }
 
@@ -580,21 +594,21 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
         | 'OUTPUT'
         | 'INPUT'
         | 'INPUT_PULLUP';
-      registerPinMode(ctx, pin, mode, true);
+      registerPinMode(ctx, block, pin, mode, true);
       return `pinMode(${pin}, ${mode});`;
     }
 
     case 'arduino_digital_write': {
       const pin = String(block.getFieldValue('PIN') ?? '13');
       const state = String(block.getFieldValue('STATE') ?? 'HIGH');
-      registerPinMode(ctx, pin, 'OUTPUT', false);
+      registerPinMode(ctx, block, pin, 'OUTPUT', false);
       return `digitalWrite(${pin}, ${state});`;
     }
 
     case 'arduino_analog_write': {
       const pin = String(block.getFieldValue('PIN') ?? '9');
       const value = generateValue(block.getInputTargetBlock('VALUE'), ctx, '0');
-      registerPinMode(ctx, pin, 'OUTPUT', false);
+      registerPinMode(ctx, block, pin, 'OUTPUT', false);
       return `analogWrite(${pin}, ${value});`;
     }
 
@@ -602,12 +616,13 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       const pin = String(block.getFieldValue('PIN') ?? '8');
       const freq = generateValue(block.getInputTargetBlock('FREQ'), ctx, '440');
       const duration = generateValue(block.getInputTargetBlock('DURATION'), ctx, '300');
-      registerPinMode(ctx, pin, 'OUTPUT', false);
+      registerPinMode(ctx, block, pin, 'OUTPUT', false);
       return `tone(${pin}, ${freq}, ${duration});`;
     }
 
     case 'arduino_no_tone': {
       const pin = String(block.getFieldValue('PIN') ?? '8');
+      linkPin(ctx, block, pin);
       return `noTone(${pin});`;
     }
 
@@ -616,15 +631,15 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
       const angle = generateValue(block.getInputTargetBlock('ANGLE'), ctx, '90');
       ctx.includes.add('#include <Servo.h>');
       ctx.servoPins.add(pin);
-      registerPinMode(ctx, pin, 'SERVO', false);
+      registerPinMode(ctx, block, pin, 'SERVO', false);
       return `servo_${pin}.write(${angle});`;
     }
 
     // 5016B 教具板致動器與顯示模組
     case 'b5016_motor_run': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '2', 'OUTPUT');
-      register5016Pin(ctx, '3', 'OUTPUT');
+      register5016Pin(ctx, block, '2', 'OUTPUT');
+      register5016Pin(ctx, block, '3', 'OUTPUT');
       const dir = String(block.getFieldValue('DIR') ?? 'FWD');
       const speed = generateValue(block.getInputTargetBlock('SPEED'), ctx, '180');
       return dir === 'REV'
@@ -634,28 +649,28 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_motor_stop': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '2', 'OUTPUT');
-      register5016Pin(ctx, '3', 'OUTPUT');
+      register5016Pin(ctx, block, '2', 'OUTPUT');
+      register5016Pin(ctx, block, '3', 'OUTPUT');
       return 'board5016B.motorStop();';
     }
 
     case 'b5016_servo': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '6', 'SERVO');
+      register5016Pin(ctx, block, '6', 'SERVO');
       const angle = generateValue(block.getInputTargetBlock('ANGLE'), ctx, '90');
       return `board5016B.servoWrite(${angle});`;
     }
 
     case 'b5016_buzzer_state': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '8', 'OUTPUT');
+      register5016Pin(ctx, block, '8', 'OUTPUT');
       const state = String(block.getFieldValue('STATE') ?? 'OFF');
       return `board5016B.buzzerSet(${state === 'ON' ? 'true' : 'false'});`;
     }
 
     case 'b5016_buzzer_tone': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '8', 'OUTPUT');
+      register5016Pin(ctx, block, '8', 'OUTPUT');
       const freq = generateValue(block.getInputTargetBlock('FREQ'), ctx, '523');
       const dur = generateValue(block.getInputTargetBlock('DURATION'), ctx, '300');
       return `board5016B.buzzerTone(${freq}, ${dur});`;
@@ -663,7 +678,7 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_strip_pixel': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '4', 'OUTPUT');
+      register5016Pin(ctx, block, '4', 'OUTPUT');
       const idx = generateValue(block.getInputTargetBlock('INDEX'), ctx, '1');
       const r = generateValue(block.getInputTargetBlock('R'), ctx, '255');
       const g = generateValue(block.getInputTargetBlock('G'), ctx, '0');
@@ -673,7 +688,7 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_strip_fill': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '4', 'OUTPUT');
+      register5016Pin(ctx, block, '4', 'OUTPUT');
       const r = generateValue(block.getInputTargetBlock('R'), ctx, '0');
       const g = generateValue(block.getInputTargetBlock('G'), ctx, '180');
       const b = generateValue(block.getInputTargetBlock('B'), ctx, '255');
@@ -682,15 +697,15 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_strip_clear': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '4', 'OUTPUT');
+      register5016Pin(ctx, block, '4', 'OUTPUT');
       return 'board5016B.stripClear();';
     }
 
     case 'b5016_matrix_icon': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '10', 'OUTPUT');
-      register5016Pin(ctx, '11', 'OUTPUT');
-      register5016Pin(ctx, '12', 'OUTPUT');
+      register5016Pin(ctx, block, '10', 'OUTPUT');
+      register5016Pin(ctx, block, '11', 'OUTPUT');
+      register5016Pin(ctx, block, '12', 'OUTPUT');
       const iconKey = String(block.getFieldValue('ICON') ?? 'SMILE') as B5016IconKey;
       const enumName = B5016_ICON_ENUM_MAP[iconKey] ?? 'B5016_ICON_SMILE';
       return `board5016B.matrixShowIcon(${enumName});`;
@@ -698,9 +713,9 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_matrix_pixel': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '10', 'OUTPUT');
-      register5016Pin(ctx, '11', 'OUTPUT');
-      register5016Pin(ctx, '12', 'OUTPUT');
+      register5016Pin(ctx, block, '10', 'OUTPUT');
+      register5016Pin(ctx, block, '11', 'OUTPUT');
+      register5016Pin(ctx, block, '12', 'OUTPUT');
       const row = generateValue(block.getInputTargetBlock('ROW'), ctx, '0');
       const col = generateValue(block.getInputTargetBlock('COL'), ctx, '0');
       const on = String(block.getFieldValue('STATE') ?? '1') === '1';
@@ -709,16 +724,16 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_matrix_clear': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, '10', 'OUTPUT');
-      register5016Pin(ctx, '11', 'OUTPUT');
-      register5016Pin(ctx, '12', 'OUTPUT');
+      register5016Pin(ctx, block, '10', 'OUTPUT');
+      register5016Pin(ctx, block, '11', 'OUTPUT');
+      register5016Pin(ctx, block, '12', 'OUTPUT');
       return 'board5016B.matrixClear();';
     }
 
     case 'b5016_oled_print': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, 'A4', 'I2C');
-      register5016Pin(ctx, 'A5', 'I2C');
+      register5016Pin(ctx, block, 'A4', 'I2C');
+      register5016Pin(ctx, block, 'A5', 'I2C');
       const row = String(block.getFieldValue('ROW') ?? '1');
       const text = generateValue(block.getInputTargetBlock('TEXT'), ctx, '""');
       return `board5016B.oledPrint(${row}, ${text});`;
@@ -726,8 +741,8 @@ function generateSingleStatement(block: Blockly.Block, ctx: GeneratorContext): s
 
     case 'b5016_oled_clear': {
       ctx.usesBoard5016B = true;
-      register5016Pin(ctx, 'A4', 'I2C');
-      register5016Pin(ctx, 'A5', 'I2C');
+      register5016Pin(ctx, block, 'A4', 'I2C');
+      register5016Pin(ctx, block, 'A5', 'I2C');
       return 'board5016B.oledClear();';
     }
 
@@ -945,6 +960,7 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     workspace,
     includes: new Set<string>(),
     pinModes: new Map<string, PinUsage>(),
+    pinBlocks: {},
     servoPins: new Set<string>(),
     usesSerial: false,
     explicitSerialBegin: false,
@@ -1286,6 +1302,7 @@ export function generateArduinoCode(workspace: Blockly.Workspace): TranspileResu
     variables: declaredVariables,
     diagnostics: ctx.diagnostics,
     errorBlockIds,
+    pinBlocks: ctx.pinBlocks,
     stats: {
       blockCount: allBlocks.length,
       variableCount: globalVarDecls.length,

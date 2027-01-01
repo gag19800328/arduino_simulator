@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Blocks, CircuitBoard, ExternalLink } from 'lucide-react';
 import { BlocklyWorkspace, type BlocklyWorkspaceHandle } from './components/BlocklyWorkspace';
 import { CodePanel } from './components/CodePanel';
@@ -21,6 +21,7 @@ import type { TranspileResult } from './generator/arduinoGenerator';
 import { useArduinoSimulator } from './hooks/useArduinoSimulator';
 import type { Sb3ProjectJson, Sb3TargetSummary } from './sb3/sb3Types';
 import { createShareLink, hasSharedProject, readShareHash } from './share/shareLink';
+import { pinsOfBlocks, type PinLink } from './utils/pinLinks';
 import {
   createSenderId,
   createTabSyncChannel,
@@ -135,6 +136,7 @@ const EMPTY_RESULT: TranspileResult = {
   variables: [],
   diagnostics: [],
   errorBlockIds: [],
+  pinBlocks: {},
   stats: {
     blockCount: 0,
     variableCount: 0,
@@ -218,6 +220,28 @@ export const App: React.FC = () => {
     circuit: false,
     waveform: false,
   });
+  const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
+  const [pickedPins, setPickedPins] = useState<string[] | null>(null);
+  const [revealPins, setRevealPins] = useState(0);
+  const { pinBlocks } = transpileResult;
+  /** 積木與腳位的對照：以使用者最後點選的一邊為準 */
+  const pinLink = useMemo<PinLink | null>(() => {
+    if (pickedPins) return { source: 'pin', pins: pickedPins };
+    const pins = pinsOfBlocks(pinBlocks, selectedBlockIds);
+    return pins.length > 0 ? { source: 'block', pins } : null;
+  }, [pickedPins, pinBlocks, selectedBlockIds]);
+
+  const handleSelectBlocks = useCallback((ids: string[], byUser: boolean) => {
+    setSelectedBlockIds(ids);
+    if (byUser) setPickedPins(null);
+  }, []);
+
+  /** 空陣列表示取消對照 */
+  const handlePickPins = useCallback((pins: string[]) => {
+    setPickedPins(pins.length > 0 ? pins : null);
+    setSelectedBlockIds([]);
+  }, []);
+
   const [leftPercent, setLeftPercent] = useState<number>(58);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
 
@@ -232,6 +256,8 @@ export const App: React.FC = () => {
     usedPins: transpileResult.stats.usedPins,
     variables: transpileResult.variables,
     speed: simulator.speed,
+    pinBlocks,
+    pinLink,
   });
   syncPayloadRef.current = {
     projectName,
@@ -244,6 +270,8 @@ export const App: React.FC = () => {
     usedPins: transpileResult.stats.usedPins,
     variables: transpileResult.variables,
     speed: simulator.speed,
+    pinBlocks,
+    pinLink,
   };
 
   useEffect(() => {
@@ -287,6 +315,8 @@ export const App: React.FC = () => {
         lastCircuitSenderRef.current = msg.senderId;
         circuitStateRef.current = checked.state;
         setCircuitState(checked.state);
+      } else if (msg.type === 'PIN_LINK') {
+        handlePickPins(msg.pins);
       } else if (msg.type === 'SIM_COMMAND') {
         const sim = simulatorRef.current;
         if (msg.command === 'run') sim.run();
@@ -302,7 +332,7 @@ export const App: React.FC = () => {
       channel.close();
       channelRef.current = null;
     };
-  }, [syncId]);
+  }, [syncId, handlePickPins]);
 
   // Broadcast latest state whenever project, circuit, simulator snapshot, or waveforms change
   useEffect(() => {
@@ -322,6 +352,8 @@ export const App: React.FC = () => {
     simulator.speed,
     transpileResult.stats.usedPins,
     transpileResult.variables,
+    pinBlocks,
+    pinLink,
   ]);
 
   const switchTab = (tab: WorkspaceTab) => {
@@ -715,6 +747,14 @@ export const App: React.FC = () => {
             diagnostics={transpileResult.diagnostics}
             errorBlockIds={transpileResult.errorBlockIds}
             visible={activeTab === 'editor'}
+            pinBlocks={pinBlocks}
+            pinLink={pinLink}
+            onSelectBlocks={handleSelectBlocks}
+            onShowCircuit={() => {
+              setRevealPins((n) => n + 1);
+              switchTab('circuit');
+            }}
+            onClearLink={() => handlePickPins([])}
           />
         </section>
 
@@ -755,6 +795,11 @@ export const App: React.FC = () => {
                 solved={simulator.solvedCircuit}
                 usedPins={transpileResult.stats.usedPins}
                 projectKey={projectKey}
+                pinBlocks={pinBlocks}
+                pinLink={pinLink}
+                onPickPins={handlePickPins}
+                onShowBlocks={() => switchTab('editor')}
+                revealPins={revealPins}
               />
             </Suspense>
           </ErrorBoundary>

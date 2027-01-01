@@ -3,6 +3,7 @@ import type { CircuitState } from '../circuit/circuitTypes';
 import type { DeclaredVariableInfo, PinUsage } from '../generator/arduinoGenerator';
 import type { SimSpeed } from '../hooks/useArduinoSimulator';
 import type { SimSnapshot } from '../simulator/simTypes';
+import type { PinBlocks, PinLink } from '../utils/pinLinks';
 import type { WaveformSample } from '../utils/waveformUtils';
 
 export type StandaloneViewKind = 'circuit' | 'waveform';
@@ -24,6 +25,8 @@ export interface TabSyncPayload {
   usedPins: PinUsage[];
   variables: DeclaredVariableInfo[];
   speed: SimSpeed;
+  pinBlocks: PinBlocks;
+  pinLink: PinLink | null;
 }
 
 export type TabSyncMessage =
@@ -35,6 +38,7 @@ export type TabSyncMessage =
       circuitRev: number;
       circuit: CircuitState;
     }
+  | { type: 'PIN_LINK'; senderId: string; pins: string[] }
   | {
       type: 'SIM_COMMAND';
       senderId: string;

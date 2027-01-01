@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
 import {
   Maximize2,
@@ -9,6 +9,7 @@ import {
   Square,
   StepForward,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import {
   type TranspileDiagnostic,
   type TranspileResult,
 } from '../generator/arduinoGenerator';
+import { blocksOfPins, formatPins, type PinBlocks, type PinLink } from '../utils/pinLinks';
 import { extractSimProgram, type SimProgram } from '../simulator/arduinoSimulator';
 import type { SimSpeed, useArduinoSimulator } from '../hooks/useArduinoSimulator';
 
@@ -40,6 +42,24 @@ interface BlocklyWorkspaceProps {
   diagnostics?: TranspileDiagnostic[];
   errorBlockIds?: string[];
   visible?: boolean;
+  pinBlocks: PinBlocks;
+  pinLink: PinLink | null;
+  /** `byUser` is false when the selection is only reported again after an edit. */
+  onSelectBlocks: (blockIds: string[], byUser: boolean) => void;
+  onShowCircuit: () => void;
+  onClearLink: () => void;
+}
+
+/** The selected block with everything inside it, but not the blocks below it. */
+function getSelectedBlockIds(ws: Blockly.WorkspaceSvg): string[] {
+  const selected = Blockly.getSelected();
+  const block = selected ? ws.getBlockById(selected.id) : null;
+  if (!block) return [];
+  const below = new Set(block.getNextBlock()?.getDescendants(false));
+  return block
+    .getDescendants(false)
+    .filter((b) => !below.has(b))
+    .map((b) => b.id);
 }
 
 function appendNumberShadow(blockEl: Element, inputName: string, defaultNum: number): void {
@@ -161,13 +181,33 @@ function buildProcedureFlyout(ws: Blockly.WorkspaceSvg): Element[] {
 export const BlocklyWorkspace = React.forwardRef<
   BlocklyWorkspaceHandle,
   BlocklyWorkspaceProps
->(({ initialState, onTranspile, simulator, diagnostics = [], errorBlockIds = [], visible = true }, ref) => {
+>(({
+  initialState,
+  onTranspile,
+  simulator,
+  diagnostics = [],
+  errorBlockIds = [],
+  visible = true,
+  pinBlocks,
+  pinLink,
+  onSelectBlocks,
+  onShowCircuit,
+  onClearLink,
+}, ref) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const prevHighlightedIdRef = useRef<string | null>(null);
   const prevErrorIdsRef = useRef<string[]>([]);
   const onTranspileRef = useRef(onTranspile);
   onTranspileRef.current = onTranspile;
+  const onSelectBlocksRef = useRef(onSelectBlocks);
+  onSelectBlocksRef.current = onSelectBlocks;
+  const linkedBlockIds = useMemo(
+    () => (pinLink?.source === 'pin' ? blocksOfPins(pinBlocks, pinLink.pins) : []),
+    [pinBlocks, pinLink],
+  );
+  const linkedKey = linkedBlockIds.join(' ');
+  const [linkedIndex, setLinkedIndex] = useState(0);
 
   const emitTranspile = (ws: Blockly.WorkspaceSvg) => {
     const result = generateArduinoCode(ws);
@@ -294,8 +334,16 @@ export const BlocklyWorkspace = React.forwardRef<
     emitTranspile(workspace);
 
     const onChange = (event: Blockly.Events.Abstract) => {
+      const isClickOnBlock =
+        event.type === Blockly.Events.CLICK && (event as Blockly.Events.Click).targetType === 'block';
+      // A click also counts: picking the block that is still selected sends no selection event.
+      if (event.type === Blockly.Events.SELECTED || isClickOnBlock) {
+        onSelectBlocksRef.current(getSelectedBlockIds(workspace), true);
+        return;
+      }
       if (event.isUiEvent) return;
       emitTranspile(workspace);
+      if (Blockly.getSelected()) onSelectBlocksRef.current(getSelectedBlockIds(workspace), false);
     };
 
     workspace.addChangeListener(onChange);
@@ -323,6 +371,28 @@ export const BlocklyWorkspace = React.forwardRef<
     });
     return () => cancelAnimationFrame(raf);
   }, [visible]);
+
+  // Light up the blocks using the pin picked in the circuit, and bring the current one into view
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws || !linkedKey) return;
+    const roots = linkedKey.split(' ').map((id) => ws.getBlockById(id)?.getSvgRoot());
+    roots.forEach((root) => root?.classList.add('pin-linked-block'));
+    return () => roots.forEach((root) => root?.classList.remove('pin-linked-block'));
+  }, [linkedKey, pinBlocks]);
+
+  useEffect(() => setLinkedIndex(0), [linkedKey]);
+
+  useEffect(() => {
+    if (!visible || !linkedKey) return;
+    const timer = window.setTimeout(() => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      Blockly.svgResize(ws);
+      ws.centerOnBlock(linkedKey.split(' ')[linkedIndex] ?? null);
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [visible, linkedKey, linkedIndex]);
 
   // Synchronize Scratch block highlight with active simulator blockId
   useEffect(() => {
@@ -516,7 +586,36 @@ export const BlocklyWorkspace = React.forwardRef<
         </button>
         </div>
       </div>
-      <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
+      <div ref={hostRef} className="blockly-mount" />
+      {pinLink && (
+        <div className="pin-link-chip in-editor" role="status">
+          {pinLink.source === 'block' ? (
+            <>
+              <span>
+                這個積木使用 <b>{formatPins(pinLink.pins)}</b>
+              </span>
+              <button type="button" onClick={onShowCircuit}>
+                看電路
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                <b>{formatPins(pinLink.pins)}</b>
+                {linkedBlockIds.length > 0 ? ` 有 ${linkedBlockIds.length} 個積木使用` : ' 沒有積木使用'}
+              </span>
+              {linkedBlockIds.length > 1 && (
+                <button type="button" onClick={() => setLinkedIndex((i) => (i + 1) % linkedBlockIds.length)}>
+                  下一個
+                </button>
+              )}
+            </>
+          )}
+          <button type="button" className="pin-link-close" onClick={onClearLink} aria-label="取消對照">
+            <X size={13} />
+          </button>
+        </div>
+      )}
     </div>
   );
 });

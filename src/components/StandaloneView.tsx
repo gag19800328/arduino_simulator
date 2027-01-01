@@ -1,3 +1,4 @@
+import type { PinBlocks, PinLink } from '../utils/pinLinks';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CIRCUIT_PRESETS } from '../circuit/circuitPresets';
 import { buildCircuitTopology, solveCircuitFromTopology } from '../circuit/circuitSolver';
@@ -95,6 +96,8 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) 
   const [snapshot, setSnapshot] = useState<SimSnapshot>(syncId ? EMPTY_SNAPSHOT : UNLINKED_SNAPSHOT);
   const [waveformSamples, setWaveformSamples] = useState<WaveformSample[]>([]);
   const [usedPins, setUsedPins] = useState<PinUsage[]>([]);
+  const [pinBlocks, setPinBlocks] = useState<PinBlocks>({});
+  const [pinLink, setPinLink] = useState<PinLink | null>(null);
   const [variables, setVariables] = useState<DeclaredVariableInfo[]>([]);
 
   useEffect(() => {
@@ -130,6 +133,8 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) 
         setWaveformSamples(payload.waveformSamples);
         setUsedPins(payload.usedPins);
         setVariables(payload.variables);
+        setPinBlocks(payload.pinBlocks);
+        setPinLink(payload.pinLink);
         if (
           payload.circuitSenderId !== senderIdRef.current &&
           payload.circuitRev >= circuitRevRef.current
@@ -178,6 +183,14 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) 
     },
     [],
   );
+
+  const handlePickPins = useCallback((pins: string[]) => {
+    channelRef.current?.postMessage({
+      type: 'PIN_LINK',
+      senderId: senderIdRef.current,
+      pins,
+    } satisfies TabSyncMessage);
+  }, []);
 
   const sendCommand = useCallback(
     (command: 'run' | 'pause' | 'step' | 'stop' | 'clearWaveform') => {
@@ -251,6 +264,9 @@ export const StandaloneView: React.FC<StandaloneViewProps> = ({ view, syncId }) 
               simulator={circuitSim}
               solved={solved}
               usedPins={usedPins}
+              pinBlocks={pinBlocks}
+              pinLink={pinLink}
+              onPickPins={handlePickPins}
             />
           </ErrorBoundary>
         ) : (
