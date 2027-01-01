@@ -3776,8 +3776,10 @@ select {
     max-width: calc(100% - 24px);
   }
   .pin-link-chip.in-editor {
-    left: 8px;
-    bottom: 8px;
-    max-width: calc(100% - 16px);
+    position: static; /* a row below the blocks, clear of the category list */
+    flex-shrink: 0;
+    justify-content: center;
+    max-width: none;
+    border-radius: 0;
   }
 }
